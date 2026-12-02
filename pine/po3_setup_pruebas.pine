@@ -150,6 +150,7 @@ bar_pd     = input.bool(true, "del día anterior", group=g_bar, inline="barn2")
 bar_conf   = input.string("A · Recupera el nivel", "Confirmación de la reversión", options=["A · Recupera el nivel", "B · Recupera el nivel + CHoCH"], group=g_bar, tooltip="A: después de barrer el nivel con la mecha, una vela cierra de vuelta al otro lado del nivel (en la vela del barrido o en las siguientes). B: además, el precio rompe la estructura del gráfico en contra del barrido (CHoCH, con la 'Sensibilidad de los pivotes') en las velas de abajo.")
 bar_n_rec  = input.int(3, "A: velas para recuperar el nivel", minval=0, maxval=20, group=g_bar, tooltip="0 = tiene que cerrar de vuelta en la misma vela del barrido.")
 bar_n_ch   = input.int(12, "B: velas para el CHoCH tras recuperar", minval=1, maxval=60, group=g_bar)
+bar_sl_buf = input.float(0.5, "Margen del SL más allá del extremo del barrido (× ATR)", minval=0, step=0.25, group=g_bar, tooltip="Solo para este módulo (el resto usa 0,1 × ATR). Más margen aguanta mejor la segunda mecha de la apertura de NY, pero el riesgo por operación es mayor y, con la pérdida máxima del día, algunas operaciones no caben (sale una etiqueta gris con el motivo).")
 bar_tp     = input.float(3, "TP (R)", minval=0.5, step=0.25, group=g_bar)
 bar_be     = input.float(1, "Break even al ir ganando … R (0 = no)", minval=0, step=0.25, group=g_bar)
 bar_vol    = input.float(0, "Volumen mínimo de la vela del barrido (× media de 20, 0 = no mirar)", minval=0, step=0.1, group=g_bar)
@@ -1228,8 +1229,10 @@ senal_bv = puede_bar and bar_sv and not senal_bc and dir_op != "Solo compras" an
 if senal_bc or senal_bv
     compra = senal_bc
     ent = close
-    sl = math.round_to_mintick(compra ? bc_ext - sl_buf * atr : bv_ext + sl_buf * atr)
+    sl = math.round_to_mintick(compra ? bc_ext - bar_sl_buf * atr : bv_ext + bar_sl_buf * atr)
     riesgo = compra ? ent - sl : sl - ent
+    if not (riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo))
+        label.new(bar_index, compra ? low - 0.8 * atr : high + 0.8 * atr, "✕ barrido " + (compra ? "▲" : "▼") + ": SL de " + str.tostring(riesgo, "#") + " pts " + (cabe_riesgo(riesgo) ? "pasa el SL máximo" : "pasa la pérdida máx. del día"), style=compra ? label.style_label_up : label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
     if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
         tp = tope_tp(compra, ent, compra ? ent + bar_tp * riesgo : ent - bar_tp * riesgo)
         rr = math.abs(tp - ent) / riesgo
