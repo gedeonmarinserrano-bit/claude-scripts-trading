@@ -138,6 +138,7 @@ imp_h2     = input.session("1400-1900", "Horario 2", group=g_imp, inline="imph")
 imp_trail  = input.bool(false, "Trailing stop en los impulsos: a partir de", group=g_imp, inline="imptr", tooltip="Para recoger ganancias en los impulsos que van muy a favor pero no llegan al TP. Cuando la operación ha ido ganando al menos lo que pongas en 'a partir de' (en R), el SL sigue al máximo alcanzado (mínimo en ventas) a la distancia de 'a … R'. Solo sube (baja en ventas), nunca retrocede. El TP se mantiene. En real lo ejecuta TradingView con el cierre (flatten) de CrossTrade, como el break even: en Tradovate no verás moverse la línea del SL.")
 imp_tr_ini = input.float(3, "R", minval=0.5, step=0.25, group=g_imp, inline="imptr")
 imp_tr_dis = input.float(1.5, "a … R del máximo", minval=0.25, step=0.25, group=g_imp, inline="imptr")
+imp_sl_ap  = input.bool(true, "Los SL de impulso van aparte de los 'SL seguidos'", group=g_imp, tooltip="Marcado: un SL de impulso no cuenta para la regla 'Dejar de operar tras varios SL seguidos' (ni suma ni corta la racha) y los impulsos no se paran por esa regla; los impulsos tienen su propio límite (el de abajo). La pérdida máxima del día sigue siendo común para todo. Desmarcado: todos los SL cuentan juntos, como antes.")
 imp_max_sl = input.int(1, "Sin más impulsos ese día tras … SL de impulso (0 = sin límite)", minval=0, maxval=10, group=g_imp)
 
 g_smt      = "SMT (punto extra)"
@@ -625,7 +626,8 @@ if nuevo_dia
     imp_sl_hoy := 0
 if strategy.closedtrades > n_cerr
     for i = n_cerr to strategy.closedtrades - 1
-        sl_seg := strategy.closedtrades.exit_comment(i) == "SL" ? sl_seg + 1 : 0
+        if not (imp_sl_ap and str.startswith(strategy.closedtrades.entry_comment(i), "Impulso"))
+            sl_seg := strategy.closedtrades.exit_comment(i) == "SL" ? sl_seg + 1 : 0
         if str.startswith(strategy.closedtrades.entry_comment(i), "Impulso") and strategy.closedtrades.exit_comment(i) == "SL"
             imp_sl_hoy += 1
     n_cerr := strategy.closedtrades
@@ -832,6 +834,8 @@ puede_b = operable and cerrada and not dentro_rango and not (cerrar_ses and fin_
 // Orden del setup esperando a llenarse: con prioridad, no se pisa con una entrada por FVG
 setup_pend = prio_setup and op_setup and strategy.position_size == 0 and not na(orden_bar)
 puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
+// Impulsos: con los SL aparte, no les para la regla de SL seguidos (sí su propio límite de SL de impulso)
+puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // El setup: con prioridad tiene su cupo y puede entrar aunque haya una operación de FVG abierta
 puede_s = (prio_setup ? puede_b and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind)
 senal_c = puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
@@ -843,8 +847,8 @@ senal_fv = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and 
 // sin haber llegado a los SL de impulso del día
 imp_hora_ok = not imp_h_on or not na(time(timeframe.period, imp_h1, "Europe/Madrid")) or not na(time(timeframe.period, imp_h2, "Europe/Madrid"))
 imp_dia_ok  = imp_max_sl == 0 or imp_sl_hoy < imp_max_sl
-senal_ic = usar_imp and puede and not senal_c and not senal_v and not senal_fc and not senal_fv and dir_op != "Solo ventas" and en_horario and imp_c and (not imp_bias or bias_c or imp_fuerte_c) and (not imp_estr or tend_sw == 1) and imp_hora_ok and imp_dia_ok
-senal_iv = usar_imp and puede and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and dir_op != "Solo compras" and en_horario and imp_v and (not imp_bias or bias_v or imp_fuerte_v) and (not imp_estr or tend_sw == -1) and imp_hora_ok and imp_dia_ok
+senal_ic = usar_imp and puede_i and not senal_c and not senal_v and not senal_fc and not senal_fv and dir_op != "Solo ventas" and en_horario and imp_c and (not imp_bias or bias_c or imp_fuerte_c) and (not imp_estr or tend_sw == 1) and imp_hora_ok and imp_dia_ok
+senal_iv = usar_imp and puede_i and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and dir_op != "Solo compras" and en_horario and imp_v and (not imp_bias or bias_v or imp_fuerte_v) and (not imp_estr or tend_sw == -1) and imp_hora_ok and imp_dia_ok
 // Por qué no entra un impulso (solo visual)
 imp_motivos(bool compra) =>
     string r = ""
@@ -870,7 +874,7 @@ imp_motivos(bool compra) =>
         r += ", cupo diario"
     if en_bloq
         r += ", franja bloqueada"
-    if parado_sl
+    if parado_sl and not imp_sl_ap
         r += ", SL seguidos"
     if tope_dia
         r += ", tope fondeo"
