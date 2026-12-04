@@ -43,7 +43,7 @@ bloq_on    = input.bool(true, "No abrir operaciones de", group=g_s, inline="bloq
 bloq_h     = input.session("0600-1000", "", group=g_s, inline="bloq", tooltip="Hora de Nueva York. Por defecto 06:00-10:00 NY = 12:00-16:00 Madrid: mediodía de Londres, datos de las 14:30 y primera media hora de NY. En la prueba de 130 operaciones esa franja perdió 1.091 $ en 26 operaciones. Las operaciones ya abiertas siguen con su gestión; las órdenes pendientes se cancelan.")
 bloq2_on   = input.bool(true, "Tampoco de", group=g_s, inline="bloq2")
 bloq2_h    = input.session("1400-1900", "", group=g_s, inline="bloq2", tooltip="Hora de Nueva York. Por defecto 14:00-19:00 NY = 20:00-01:00 Madrid: no se abren operaciones de noche, después del cierre de NY (lo abierto a las 22:00 ya se cierra con la regla de fin de sesión). Para la tarde de NY (20:00-22:00 Madrid) se puede usar 14:00-16:00.")
-bloq3_on   = input.bool(false, "Tampoco de", group=g_s, inline="bloq3")
+bloq3_on   = input.bool(true, "Tampoco de", group=g_s, inline="bloq3")
 bloq3_h    = input.session("0200-0300", "", group=g_s, inline="bloq3", tooltip="Hora de Nueva York. 02:00-03:00 NY = 08:00-09:00 Madrid: en la prueba perdió 165 $ en 10 operaciones (40 % de acierto).")
 bloq4_on   = input.bool(false, "Tampoco de", group=g_s, inline="bloq4")
 bloq4_h    = input.session("1800-1900", "", group=g_s, inline="bloq4", tooltip="Hora de Nueva York. 18:00-19:00 NY = 00:00-01:00 Madrid, apertura de Asia: en la prueba perdió 240 $ en 5 operaciones. Ojo: durante las semanas de cambio de hora de marzo y octubre-noviembre la diferencia con Madrid es de 5 horas, no 6.")
@@ -54,8 +54,8 @@ min_rr     = input.float(1.5, "Riesgo/beneficio mínimo", minval=0.5, step=0.1, 
 sl_buf     = input.float(0.1, "Margen del SL más allá de la manipulación (× ATR)", minval=0, step=0.05, group=g_s)
 vence_lim  = input.int(5, "Velas para que el precio vuelva a la entrada (si no, se cancela)", minval=1, maxval=50, group=g_s)
 max_dia    = input.int(10, "Máx. operaciones por día", minval=1, maxval=30, group=g_s, tooltip="Con 'Prioridad al setup' activada, este máximo es solo para las entradas por FVG respetado; el setup tiene su propio cupo.")
-prio_setup = input.bool(true, "Prioridad al setup", group=g_s, inline="prio", tooltip="El setup tiene su propio cupo diario (las entradas por FVG no se lo quitan) y, si cuando salta un setup hay abierta una operación de FVG, esta se cierra ('Cede al setup') y se entra en el setup. Mientras una orden del setup espera a llenarse no se abren entradas por FVG.")
-max_dia_setup = input.int(10, "Setups por día", minval=1, maxval=30, group=g_s, inline="prio")
+prio_setup = input.bool(false, "Prioridad al setup", group=g_s, inline="prio", tooltip="El setup tiene su propio cupo diario (las entradas por FVG no se lo quitan) y, si cuando salta un setup hay abierta una operación de FVG, esta se cierra ('Cede al setup') y se entra en el setup. Mientras una orden del setup espera a llenarse no se abren entradas por FVG.")
+max_dia_setup = input.int(4, "Setups por día", minval=1, maxval=30, group=g_s, inline="prio")
 
 // Gestión del riesgo: limitar las pérdidas grandes
 g_rg       = "Gestión del riesgo"
@@ -72,7 +72,7 @@ parar_sl   = input.bool(true, "Dejar de operar hasta el día siguiente tras vari
 n_sl_seg   = input.int(3, "SL seguidos", minval=1, maxval=10, group=g_rg, inline="psl", tooltip="Cuenta solo las operaciones que terminan en su SL. Una operación ganadora o cerrada en break even corta la racha. Al empezar el día (18:00 NY) la cuenta vuelve a cero.")
 fondeo     = input.bool(false, "Evaluación de fondeo: ganancia máxima por día", group=g_rg, inline="fondeo")
 max_gan_dia = input.float(425, "$", minval=50, step=25, group=g_rg, inline="fondeo", tooltip="Para las reglas de consistencia de las cuentas de fondeo. El TP de cada operación se acerca lo necesario para que, si se cumple, la ganancia del día (operaciones cerradas, con comisiones) no pase de esta cifra. Cuando a la ganancia del día le quedan menos de 25 $ para el tope, no se abren más operaciones hasta el día siguiente. Las pérdidas no cambian.")
-max_perd_dia = input.float(300, "Pérdida máxima por día ($, 0 = sin límite)", minval=0, step=25, group=g_rg, tooltip="Cuenta lo perdido hoy (operaciones cerradas y la abierta). No se abre una operación si su SL, con comisiones y deslizamiento, haría pasar la pérdida del día de este límite. Si aun así se llega al límite (hueco de precio), se cierra todo y no se opera más ese día.")
+max_perd_dia = input.float(400, "Pérdida máxima por día ($, 0 = sin límite)", minval=0, step=25, group=g_rg, tooltip="Cuenta lo perdido hoy (operaciones cerradas y la abierta). No se abre una operación si su SL, con comisiones y deslizamiento, haría pasar la pérdida del día de este límite. Si aun así se llega al límite (hueco de precio), se cierra todo y no se opera más ese día.")
 
 g_f        = "Filtros (suman un punto si se cumplen todos los activados)"
 usar_h4    = input.bool(true, "H4 no puede ir en contra", group=g_f)
@@ -110,7 +110,7 @@ usar_fvg50 = input.bool(true, "Toque del 50 % de un FVG de M15 o H1", group=g_m)
 g_fr       = "Entrada por FVG respetado"
 usar_fr    = input.bool(true, "Entrar cuando un FVG se respeta", group=g_fr, tooltip="Primer regreso del precio a un FVG del gráfico: la mecha entra en el hueco y la vela cierra fuera, a favor del FVG (sin cerrar dentro ni al otro lado). Entrada a mercado, SL al otro lado del FVG y TP en la siguiente liquidez.")
 fr_bias    = input.bool(true, "Solo a favor del bias de H1 (y que H4 no vaya en contra)", group=g_fr)
-fr_estr    = input.bool(false, "Solo a favor de la estructura swing del gráfico", group=g_fr, inline="estr", tooltip="El bias de H1 tarda en girar. Si en el gráfico el precio ya ha roto un alto de swing (estructura alcista), no se vende en FVG bajistas aunque H1 siga bajista, y al revés con las compras. Se usan pivotes swing (por defecto 10 velas a cada lado), no los internos, para que un pequeño retroceso no cambie la estructura.")
+fr_estr    = input.bool(true, "Solo a favor de la estructura swing del gráfico", group=g_fr, inline="estr", tooltip="El bias de H1 tarda en girar. Si en el gráfico el precio ya ha roto un alto de swing (estructura alcista), no se vende en FVG bajistas aunque H1 siga bajista, y al revés con las compras. Se usan pivotes swing (por defecto 10 velas a cada lado), no los internos, para que un pequeño retroceso no cambie la estructura.")
 estr_len   = input.int(10, "Velas", minval=3, maxval=30, group=g_fr, inline="estr")
 fr_min_atr = input.float(0.15, "Tamaño mínimo del FVG (× ATR)", minval=0, step=0.05, group=g_fr)
 fr_h_on    = input.bool(true, "Solo en este horario (hora de Madrid)", group=g_fr, inline="frh", tooltip="Horario propio para las entradas por FVG respetado. En el backtest de M5 (12 oct-2 dic) los FVG entre las 00:00 y las 06:00 de Madrid (sesión asiática) perdieron: 19 operaciones, -205,5 $, 11 SL. No afecta al setup ni a los impulsos. Las franjas 'No abrir operaciones de' siguen valiendo.")
@@ -129,17 +129,17 @@ imp_rot    = input.int(12, "Tiene que romper el alto/bajo de las últimas … ve
 imp_modo   = input.string("Retroceso", "Entrada", options=["Retroceso", "A mercado"], group=g_imp, inline="impent", tooltip="Retroceso: orden límite en el % del impulso que pongas al lado, medido desde su cierre (30 % = poco retroceso, se llena más; 50 % = la mitad, mejor precio pero muchas no se llenan). Si no se llena en las velas de 'Velas para que el precio vuelva a la entrada', se cancela. A mercado: al cierre de la vela del impulso; entra siempre, pero con el SL más lejos.")
 imp_ret    = input.float(30, "%", minval=5, maxval=80, step=5, group=g_imp, inline="impent")
 imp_tp     = input.float(5.75, "TP (R)", minval=0.5, step=0.25, group=g_imp)
-imp_bias   = input.bool(true, "Solo a favor del bias de H1", group=g_imp)
+imp_bias   = input.bool(false, "Solo a favor del bias de H1", group=g_imp)
 imp_fuerte = input.float(3, "Sin filtro de bias si el impulso recorre al menos … × ATR (0 = no)", minval=0, step=0.25, group=g_imp, tooltip="Un impulso muy fuerte suele ser el propio giro del mercado, y en ese momento el bias de H1 todavía va en contra (ejemplo: la caída del 19 nov a las 16:15). Con un valor, por ejemplo 3, los impulsos que recorran al menos 3 veces el ATR entran aunque el bias de H1 no acompañe. 0 = desactivado: siempre se exige el bias si la casilla de arriba está marcada.")
 imp_estr   = input.bool(false, "Solo a favor de la estructura swing del gráfico", group=g_imp, tooltip="La misma estructura swing que usa el FVG respetado (ajuste 'Velas' de ese apartado): no se compra un impulso alcista si la estructura es bajista ni al revés. Quita muchas rupturas falsas que se dan la vuelta en una o dos velas.")
 imp_h_on   = input.bool(true, "Solo en estos horarios (hora de Madrid)", group=g_imp, tooltip="En la prueba de M5 (oct-nov) los impulsos de 03:00-08:00 y 15:00-19:00 de Madrid dieron casi todo el beneficio con pocos SL; los de 00:00-03:00 y 08:00-12:00 acumularon la mayoría de los SL.")
 imp_h1     = input.session("0200-0800", "Horario 1", group=g_imp, inline="imph")
-imp_h2     = input.session("1400-1900", "Horario 2", group=g_imp, inline="imph")
-imp_trail  = input.bool(false, "Trailing stop en los impulsos: a partir de", group=g_imp, inline="imptr", tooltip="Para recoger ganancias en los impulsos que van muy a favor pero no llegan al TP. Cuando la operación ha ido ganando al menos lo que pongas en 'a partir de' (en R), el SL sigue al máximo alcanzado (mínimo en ventas) a la distancia de 'a … R'. Solo sube (baja en ventas), nunca retrocede. El TP se mantiene. En real lo ejecuta TradingView con el cierre (flatten) de CrossTrade, como el break even: en Tradovate no verás moverse la línea del SL.")
+imp_h2     = input.session("1400-1700", "Horario 2", group=g_imp, inline="imph")
+imp_trail  = input.bool(true, "Trailing stop en los impulsos: a partir de", group=g_imp, inline="imptr", tooltip="Para recoger ganancias en los impulsos que van muy a favor pero no llegan al TP. Cuando la operación ha ido ganando al menos lo que pongas en 'a partir de' (en R), el SL sigue al máximo alcanzado (mínimo en ventas) a la distancia de 'a … R'. Solo sube (baja en ventas), nunca retrocede. El TP se mantiene. En real lo ejecuta TradingView con el cierre (flatten) de CrossTrade, como el break even: en Tradovate no verás moverse la línea del SL.")
 imp_tr_ini = input.float(3, "R", minval=0.5, step=0.25, group=g_imp, inline="imptr")
 imp_tr_dis = input.float(1.5, "a … R del máximo", minval=0.25, step=0.25, group=g_imp, inline="imptr")
 imp_sl_ap  = input.bool(true, "Los SL de impulso van aparte de los 'SL seguidos'", group=g_imp, tooltip="Marcado: un SL de impulso no cuenta para la regla 'Dejar de operar tras varios SL seguidos' (ni suma ni corta la racha) y los impulsos no se paran por esa regla; los impulsos tienen su propio límite (el de abajo). La pérdida máxima del día sigue siendo común para todo. Desmarcado: todos los SL cuentan juntos, como antes.")
-imp_max_sl = input.int(1, "Sin más impulsos ese día tras … SL de impulso (0 = sin límite)", minval=0, maxval=10, group=g_imp)
+imp_max_sl = input.int(3, "Sin más impulsos ese día tras … SL de impulso (0 = sin límite)", minval=0, maxval=10, group=g_imp)
 
 g_smt      = "SMT (punto extra)"
 usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
