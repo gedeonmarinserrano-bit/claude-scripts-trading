@@ -59,6 +59,8 @@ max_dia_setup = input.int(4, "Setups por día", minval=1, maxval=30, group=g_s, 
 s_h_on     = input.bool(false, "Setup: solo en este horario (hora de Madrid)", group=g_s, inline="sh", tooltip="Horario propio para el setup (manipulación + CHoCH), en hora de Madrid. Solo cuenta la vela de la señal: una orden límite ya puesta puede llenarse después. No afecta a los FVG ni a los impulsos, y las franjas 'No abrir operaciones de' siguen valiendo.")
 s_h        = input.session("0200-0500", "", group=g_s, inline="sh")
 s_salta    = input.bool(false, "El horario del setup se salta las franjas bloqueadas", group=g_s, tooltip="Solo vale con el horario del setup activado. Dentro de ese horario el setup puede abrir operaciones aunque sea una franja 'No abrir operaciones de', y su orden límite pendiente no se cancela por entrar en ella. Los FVG y los impulsos siguen respetando las franjas bloqueadas.")
+s_conf     = input.string("Vela siguiente", "Confirmación del CHoCH del setup", options=["Vela siguiente", "Hasta 2 velas", "Sin confirmación"], group=g_s, tooltip="Vela siguiente: la vela de después del CHoCH tiene que cerrar más allá del nivel roto (si no, se anula). Hasta 2 velas: vale si lo hace cualquiera de las 2 velas siguientes. Sin confirmación: se entra en la misma vela del CHoCH. Solo afecta al setup.")
+s_bias     = input.string("H1 a favor y H4 no en contra", "Bias del setup", options=["H1 a favor y H4 no en contra", "Solo H4 no en contra", "Sin bias"], group=g_s, tooltip="Qué bias exige el setup. En la apertura de NY el giro tras la manipulación suele ir contra el H1. Solo afecta al setup: los FVG y los impulsos siguen con sus propios ajustes de bias.")
 
 // Gestión del riesgo: limitar las pérdidas grandes
 g_rg       = "Gestión del riesgo"
@@ -597,23 +599,42 @@ var int   pv_bar = na
 var float pv_lvl = na
 conf_c = false
 conf_v = false
-// Para explicar por qué no entra un setup: vela que confirma el CHoCH y CHoCH sin manipulación válida
-chk_c = cerrada and not na(pc_bar) and bar_index == pc_bar + 1
-chk_v = cerrada and not na(pv_bar) and bar_index == pv_bar + 1
+// chk_c / chk_v: vela en que se decide si el CHoCH vale (para explicar por qué no entra un setup)
+chk_c = false
+chk_v = false
 choch_sin_c = cerrada and choch_alc and not (not na(mc_bar) and bar_index - mc_bar <= vent_manip)
 choch_sin_v = cerrada and choch_baj and not (not na(mv_bar) and bar_index - mv_bar <= vent_manip)
-if cerrada and not na(pc_bar) and bar_index == pc_bar + 1
-    conf_c := close > pc_lvl
-    pc_bar := na
-if cerrada and not na(pv_bar) and bar_index == pv_bar + 1
-    conf_v := close < pv_lvl
-    pv_bar := na
+s_conf_n = s_conf == "Hasta 2 velas" ? 2 : 1
+if cerrada and not na(pc_bar) and bar_index > pc_bar
+    if close > pc_lvl
+        conf_c := true
+        chk_c := true
+        pc_bar := na
+    else if bar_index - pc_bar >= s_conf_n
+        chk_c := true
+        pc_bar := na
+if cerrada and not na(pv_bar) and bar_index > pv_bar
+    if close < pv_lvl
+        conf_v := true
+        chk_v := true
+        pv_bar := na
+    else if bar_index - pv_bar >= s_conf_n
+        chk_v := true
+        pv_bar := na
 if choch_alc and not na(mc_bar) and bar_index - mc_bar <= vent_manip
-    pc_bar := bar_index
-    pc_lvl := nivel_choch
+    if s_conf == "Sin confirmación"
+        conf_c := true
+        chk_c := true
+    else
+        pc_bar := bar_index
+        pc_lvl := nivel_choch
 if choch_baj and not na(mv_bar) and bar_index - mv_bar <= vent_manip
-    pv_bar := bar_index
-    pv_lvl := nivel_choch
+    if s_conf == "Sin confirmación"
+        conf_v := true
+        chk_v := true
+    else
+        pv_bar := bar_index
+        pv_lvl := nivel_choch
 
 // ─────────────────────────────
 // PUNTUACIÓN Y SEÑAL
@@ -780,13 +801,16 @@ filtros_c = filtros_comunes and (not usar_desc or close < mitad_ant or close < d
 filtros_v = filtros_comunes and (not usar_desc or close > mitad_ant or close > d_open)
 bias_c = b1 == 1 and (not usar_h4 or b4 != -1)
 bias_v = b1 == -1 and (not usar_h4 or b4 != 1)
+// Bias que exige el setup (ajuste propio)
+bias_s_c = s_bias == "Sin bias" ? true : s_bias == "Solo H4 no en contra" ? b4 != -1 : bias_c
+bias_s_v = s_bias == "Sin bias" ? true : s_bias == "Solo H4 no en contra" ? b4 != 1 : bias_v
 smt_c  = usar_smt and not na(smt_c_bar) and bar_index - smt_c_bar <= vent_manip + piv_len
 smt_v  = usar_smt and not na(smt_v_bar) and bar_index - smt_v_bar <= vent_manip + piv_len
 man_ok_c = not na(mc_bar) and bar_index - mc_bar <= vent_manip + 1
 man_ok_v = not na(mv_bar) and bar_index - mv_bar <= vent_manip + 1
 
-punt_c = (bias_c ? 1 : 0) + (en_horario ? 1 : 0) + (man_ok_c ? 1 : 0) + (conf_c ? 1 : 0) + (filtros_c ? 1 : 0) + (smt_c ? 1 : 0)
-punt_v = (bias_v ? 1 : 0) + (en_horario ? 1 : 0) + (man_ok_v ? 1 : 0) + (conf_v ? 1 : 0) + (filtros_v ? 1 : 0) + (smt_v ? 1 : 0)
+punt_c = (bias_s_c ? 1 : 0) + (en_horario ? 1 : 0) + (man_ok_c ? 1 : 0) + (conf_c ? 1 : 0) + (filtros_c ? 1 : 0) + (smt_c ? 1 : 0)
+punt_v = (bias_s_v ? 1 : 0) + (en_horario ? 1 : 0) + (man_ok_v ? 1 : 0) + (conf_v ? 1 : 0) + (filtros_v ? 1 : 0) + (smt_v ? 1 : 0)
 // Impulso: las últimas imp_n velas (o menos) del mismo color recorren al menos imp_atr × ATR (el ATR de
 // antes del impulso, para que el propio impulso no lo infle), la última cierra cerca de su extremo, con
 // volumen alto, y se rompe el alto/bajo de las imp_rot velas anteriores
@@ -851,8 +875,8 @@ puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not s
 puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // El setup: con prioridad tiene su cupo y puede entrar aunque haya una operación de FVG abierta
 puede_s = (prio_setup ? puede_bs and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_bs and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind)
-senal_c = puede_s and s_hora_ok and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
-senal_v = puede_s and s_hora_ok and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
+senal_c = puede_s and s_hora_ok and dir_op != "Solo ventas" and bias_s_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
+senal_v = puede_s and s_hora_ok and dir_op != "Solo compras" and bias_s_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
 fr_hora_ok = not fr_h_on or not na(time(timeframe.period, fr_h, "Europe/Madrid"))
 senal_fc = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and dir_op != "Solo ventas" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fc_ok and (not fr_bias or bias_c) and (not fr_estr or tend_sw == 1)
 senal_fv = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and not senal_fc and dir_op != "Solo compras" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fv_ok and (not fr_bias or bias_v) and (not fr_estr or tend_sw == -1)
@@ -912,12 +936,12 @@ if ver_imp_no != "No" and usar_imp and cerrada and operable
 set_motivos(bool compra, bool confirmado) =>
     string r = ""
     if not confirmado
-        r += ", el CHoCH falla en la vela siguiente"
-    if not (compra ? bias_c : bias_v)
-        r += ", bias H1/H4"
+        r += s_conf == "Hasta 2 velas" ? ", el CHoCH falla en las 2 velas siguientes" : ", el CHoCH falla en la vela siguiente"
+    if not (compra ? bias_s_c : bias_s_v)
+        r += s_bias == "Solo H4 no en contra" ? ", H4 en contra" : ", bias H1/H4"
     if not (compra ? man_ok_c : man_ok_v)
         r += ", manipulación caducada"
-    if confirmado and (compra ? bias_c and man_ok_c : bias_v and man_ok_v) and (compra ? punt_c : punt_v) < punt_min
+    if confirmado and (compra ? bias_s_c and man_ok_c : bias_s_v and man_ok_v) and (compra ? punt_c : punt_v) < punt_min
         r += ", puntuación " + str.tostring(compra ? punt_c : punt_v) + "/6"
     if not s_hora_ok
         r += ", horario del setup"
