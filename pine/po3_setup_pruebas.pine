@@ -153,6 +153,7 @@ col_c      = input.color(#00A651, "Compra", group=g_v)
 col_v      = input.color(#E4002B, "Venta", group=g_v)
 ver_lineas = input.bool(true, "Dibujar entrada, SL y TP de cada señal", group=g_v)
 ver_imp_no = input.string("No", "Explicar por qué no entra un impulso", options=["Solo impulsos válidos", "Todos los movimientos bruscos", "No"], group=g_v, tooltip="Etiqueta gris con los motivos cuando no entra un impulso. Solo impulsos válidos: el movimiento cumple todo lo del impulso (recorrido, cierre, volumen y rotura) y lo frena algún filtro (horario, bias, operación abierta, franja…). Todos los movimientos bruscos: también los que no llegan a ser impulso (salen muchas etiquetas). Solo es visual.")
+ver_set_no = input.string("No", "Explicar por qué no entra un setup", options=["Solo CHoCH tras manipulación", "Todos los CHoCH", "No"], group=g_v, tooltip="Etiqueta gris con los motivos cuando hay un CHoCH y no entra el setup. Solo CHoCH tras manipulación: el CHoCH llega después de un barrido válido y lo frena algo (falla en la vela siguiente, bias, horario, franja, rango, operación abierta, SL demasiado lejos…). Todos los CHoCH: también los que no tienen una manipulación válida antes (salen más etiquetas). La etiqueta sale en la vela que confirma el CHoCH. Solo es visual.")
 sep_etq    = input.float(2.0, "Separación de la etiqueta respecto a las velas (× ATR)", minval=0.5, step=0.5, group=g_v)
 
 g_ct       = "Automatización CrossTrade (Tradovate)"
@@ -596,6 +597,11 @@ var int   pv_bar = na
 var float pv_lvl = na
 conf_c = false
 conf_v = false
+// Para explicar por qué no entra un setup: vela que confirma el CHoCH y CHoCH sin manipulación válida
+chk_c = cerrada and not na(pc_bar) and bar_index == pc_bar + 1
+chk_v = cerrada and not na(pv_bar) and bar_index == pv_bar + 1
+choch_sin_c = cerrada and choch_alc and not (not na(mc_bar) and bar_index - mc_bar <= vent_manip)
+choch_sin_v = cerrada and choch_baj and not (not na(mv_bar) and bar_index - mv_bar <= vent_manip)
 if cerrada and not na(pc_bar) and bar_index == pc_bar + 1
     conf_c := close > pc_lvl
     pc_bar := na
@@ -901,6 +907,57 @@ if ver_imp_no != "No" and usar_imp and cerrada and operable
         label.new(bar_index, low - 0.5 * atr, "✕ impulso ▲: " + imp_motivos(true), style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
     if (ver_imp_no == "Todos los movimientos bruscos" ? imp_cand_v and not imp_cand_v[1] : imp_v and not imp_v[1]) and not senal_iv
         label.new(bar_index, high + 0.5 * atr, "✕ impulso ▼: " + imp_motivos(false), style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
+
+// Por qué no entra un setup (solo visual)
+set_motivos(bool compra, bool confirmado) =>
+    string r = ""
+    if not confirmado
+        r += ", el CHoCH falla en la vela siguiente"
+    if not (compra ? bias_c : bias_v)
+        r += ", bias H1/H4"
+    if not (compra ? man_ok_c : man_ok_v)
+        r += ", manipulación caducada"
+    if confirmado and (compra ? bias_c and man_ok_c : bias_v and man_ok_v) and (compra ? punt_c : punt_v) < punt_min
+        r += ", puntuación " + str.tostring(compra ? punt_c : punt_v) + "/6"
+    if not s_hora_ok
+        r += ", horario del setup"
+    if en_bloq and not s_libre
+        r += ", franja bloqueada"
+    if dentro_rango or (rq_setup and en_rango_ind)
+        r += ", rango"
+    if parado_sl
+        r += ", SL seguidos"
+    if tope_dia
+        r += ", tope fondeo"
+    if (cerrar_ses and fin_ny) or ult_ny
+        r += ", fin de sesión"
+    if prio_setup ? (strategy.position_size != 0 and op_setup) : strategy.position_size != 0
+        r += ", operación abierta"
+    if not prio_setup and setup_pend
+        r += ", orden pendiente"
+    if prio_setup ? ops_setup >= max_dia_setup : ops_hoy >= max_dia
+        r += ", cupo diario"
+    if dir_op == (compra ? "Solo ventas" : "Solo compras") or not en_horario
+        r += ", dirección/horario de señales"
+    // Señal válida pero sin orden: SL demasiado lejos o no cabe en la pérdida máxima del día
+    if str.length(r) == 0 and (compra ? senal_c : senal_v)
+        ent_d = compra ? (na(mc_fvg) ? close : math.min(mc_fvg, close)) : (na(mv_fvg) ? close : math.max(mv_fvg, close))
+        r_d = compra ? ent_d - (mc_ext - sl_buf * atr) : (mv_ext + sl_buf * atr) - ent_d
+        if r_d <= 0
+            r += ", SL al otro lado de la entrada"
+        if (max_sl_atr > 0 and r_d > max_sl_atr * atr) or (max_sl_pts > 0 and r_d > max_sl_pts)
+            r += ", SL demasiado lejos"
+        if not cabe_riesgo(r_d)
+            r += ", no cabe en la pérdida máxima del día"
+    str.length(r) > 2 ? str.substring(r, 2) : "?"
+if ver_set_no != "No" and cerrada and operable
+    // Con señal válida solo sale etiqueta si no llega a ponerse la orden (motivo distinto de "?")
+    mot_c = chk_c ? set_motivos(true, conf_c) : "?"
+    mot_v = chk_v ? set_motivos(false, conf_v) : "?"
+    if chk_c and (not senal_c or mot_c != "?") or (ver_set_no == "Todos los CHoCH" and choch_sin_c)
+        label.new(bar_index, low - 0.5 * atr, "✕ setup ▲: " + (chk_c ? mot_c : "CHoCH sin manipulación válida"), style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
+    if chk_v and (not senal_v or mot_v != "?") or (ver_set_no == "Todos los CHoCH" and choch_sin_v)
+        label.new(bar_index, high + 0.5 * atr, "✕ setup ▼: " + (chk_v ? mot_v : "CHoCH sin manipulación válida"), style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
 
 // Objetivo: la liquidez más cercana en la dirección de la operación que dé el riesgo/beneficio mínimo;
 // si no hay ninguna, 2R
