@@ -56,6 +56,8 @@ vence_lim  = input.int(5, "Velas para que el precio vuelva a la entrada (si no, 
 max_dia    = input.int(10, "Máx. operaciones por día", minval=1, maxval=30, group=g_s, tooltip="Con 'Prioridad al setup' activada, este máximo es solo para las entradas por FVG respetado; el setup tiene su propio cupo.")
 prio_setup = input.bool(false, "Prioridad al setup", group=g_s, inline="prio", tooltip="El setup tiene su propio cupo diario (las entradas por FVG no se lo quitan) y, si cuando salta un setup hay abierta una operación de FVG, esta se cierra ('Cede al setup') y se entra en el setup. Mientras una orden del setup espera a llenarse no se abren entradas por FVG.")
 max_dia_setup = input.int(4, "Setups por día", minval=1, maxval=30, group=g_s, inline="prio")
+s_h_on     = input.bool(false, "Setup: solo en este horario (hora de Madrid)", group=g_s, inline="sh", tooltip="Horario propio para el setup (manipulación + CHoCH), en hora de Madrid. Solo cuenta la vela de la señal: una orden límite ya puesta puede llenarse después. No afecta a los FVG ni a los impulsos, y las franjas 'No abrir operaciones de' siguen valiendo.")
+s_h        = input.session("0200-0500", "", group=g_s, inline="sh")
 
 // Gestión del riesgo: limitar las pérdidas grandes
 g_rg       = "Gestión del riesgo"
@@ -838,8 +840,9 @@ puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not s
 puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // El setup: con prioridad tiene su cupo y puede entrar aunque haya una operación de FVG abierta
 puede_s = (prio_setup ? puede_b and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind)
-senal_c = puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
-senal_v = puede_s and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
+s_hora_ok = not s_h_on or not na(time(timeframe.period, s_h, "Europe/Madrid"))
+senal_c = puede_s and s_hora_ok and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
+senal_v = puede_s and s_hora_ok and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
 fr_hora_ok = not fr_h_on or not na(time(timeframe.period, fr_h, "Europe/Madrid"))
 senal_fc = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and dir_op != "Solo ventas" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fc_ok and (not fr_bias or bias_c) and (not fr_estr or tend_sw == 1)
 senal_fv = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and not senal_fc and dir_op != "Solo compras" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fv_ok and (not fr_bias or bias_v) and (not fr_estr or tend_sw == -1)
