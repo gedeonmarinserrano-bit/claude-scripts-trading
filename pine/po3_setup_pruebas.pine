@@ -145,6 +145,19 @@ imp_tr_ini = input.float(3, "R", minval=0.5, step=0.25, group=g_imp, inline="imp
 imp_tr_dis = input.float(1.5, "a … R del máximo", minval=0.25, step=0.25, group=g_imp, inline="imptr")
 imp_sl_ap  = input.bool(true, "Los SL de impulso van aparte de los 'SL seguidos'", group=g_imp, tooltip="Marcado: un SL de impulso no cuenta para la regla 'Dejar de operar tras varios SL seguidos' (ni suma ni corta la racha) y los impulsos no se paran por esa regla; los impulsos tienen su propio límite (el de abajo). La pérdida máxima del día sigue siendo común para todo. Desmarcado: todos los SL cuentan juntos, como antes.")
 imp_max_sl = input.int(3, "Sin más impulsos ese día tras … SL de impulso (0 = sin límite)", minval=0, maxval=10, group=g_imp)
+g_pa       = "Ruptura y reversión del rango pre-apertura de NY"
+pa_on      = input.bool(false, "Activar las entradas de NY (ruptura / reversión)", group=g_pa, tooltip="Toma el máximo y el mínimo del rango pre-apertura (por defecto desde Londres hasta la apertura de NY) y, en las primeras horas de NY, entra en la ruptura (una vela cierra fuera) y/o en la reversión (el precio barre el máximo o el mínimo y vuelve a cerrar dentro). Horas en hora de Nueva York. Ignora las franjas 'No abrir operaciones de' y los rangos; respeta una sola posición, el cupo del día, los SL seguidos, la pérdida máxima, el tope de fondeo y el fin de sesión. Si a la vez hay otra entrada (setup, FVG o impulso) o una orden de impulso pendiente, manda la otra. Sale como 'NY ruptura' o 'NY reversión'.")
+pa_rng     = input.session("0200-0930", "Rango pre-apertura (hora NY)", group=g_pa, tooltip="02:00-09:30 NY = 08:00-15:30 Madrid (de la apertura de Londres a la de NY).")
+pa_ent     = input.session("0930-1130", "Entradas permitidas (hora NY)", group=g_pa, tooltip="09:30-11:30 NY = 15:30-17:30 Madrid.")
+pa_rup     = input.bool(true, "Ruptura: una vela cierra fuera del rango", group=g_pa, tooltip="Solo la primera vela que cierra por encima del máximo (compra) o por debajo del mínimo (venta). Entrada a mercado, SL al otro extremo de la vela de ruptura.")
+pa_rev     = input.bool(true, "Reversión: barre el máximo/mínimo y vuelve a cerrar dentro", group=g_pa, tooltip="El precio pasa del máximo (o del mínimo) y una vela vuelve a cerrar dentro del rango. Vale tanto una mecha que barre como una ruptura que falla. Entrada a mercado en contra, SL más allá del extremo del barrido.")
+pa_vrev    = input.int(3, "La reversión vale si vuelve dentro en … velas como máximo", minval=1, maxval=12, group=g_pa)
+pa_bias    = input.bool(false, "Ruptura solo a favor del bias de H1", group=g_pa)
+pa_vol     = input.float(0, "Volumen mínimo de la vela de ruptura (× media de 20, 0 = no mirar)", minval=0, step=0.1, group=g_pa)
+pa_tp      = input.float(2, "TP (R)", minval=0.5, step=0.25, group=g_pa)
+pa_be      = input.float(1, "Break even al ir ganando … R (0 = no)", minval=0, step=0.25, group=g_pa)
+pa_max_sl  = input.float(1.5, "SL máximo (× ATR, 0 = sin límite)", minval=0, step=0.25, group=g_pa, tooltip="Si el SL queda más lejos, no se entra.")
+pa_max     = input.int(2, "Máx. operaciones de NY por día", minval=1, maxval=6, group=g_pa)
 
 g_smt      = "SMT (punto extra)"
 usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
@@ -1199,6 +1212,106 @@ if senal_iv
         ult_lbl := dibujar(false, ent, sl, tp, "▼ IMPULSO\nTP " + str.tostring(rr, "#.#") + "R")
         ult_ct := strategy.closedtrades
         alert("▼ Impulso, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+
+// ─────────────────────────────
+// RUPTURA Y REVERSIÓN DEL RANGO PRE-APERTURA DE NY
+// ─────────────────────────────
+pa_en_rng = not na(time(timeframe.period, pa_rng, tz))
+pa_en_ent = not na(time(timeframe.period, pa_ent, tz))
+var float pa_h = na
+var float pa_l = na
+var bool  pa_listo = false
+var int   pa_hoy = 0
+var bool  pa_rc_hecha = false    // ya hubo ruptura alcista hoy
+var bool  pa_rv_hecha = false    // ya hubo ruptura bajista hoy
+var bool  pa_xc_hecha = false    // ya hubo reversión alcista (tras barrer el mínimo)
+var bool  pa_xv_hecha = false    // ya hubo reversión bajista (tras barrer el máximo)
+var int   pa_sh_bar = na         // última vela que pasó del máximo
+var float pa_sh_ext = na         // máximo alcanzado por encima del rango
+var int   pa_sl_bar = na
+var float pa_sl_ext = na
+if nuevo_dia
+    pa_hoy := 0
+if pa_en_rng
+    if not pa_en_rng[1]
+        pa_h := high
+        pa_l := low
+        pa_listo := false
+    else
+        pa_h := math.max(pa_h, high)
+        pa_l := math.min(pa_l, low)
+else if pa_en_rng[1]
+    pa_listo := true
+    pa_rc_hecha := false
+    pa_rv_hecha := false
+    pa_xc_hecha := false
+    pa_xv_hecha := false
+    pa_sh_bar := na
+    pa_sh_ext := na
+    pa_sl_bar := na
+    pa_sl_ext := na
+if pa_listo and not pa_en_ent and not pa_en_rng
+    pa_listo := false
+pa_act = pa_on and pa_listo and pa_en_ent and not na(pa_h) and cerrada
+if pa_act and high > pa_h
+    pa_sh_ext := na(pa_sh_ext) ? high : math.max(pa_sh_ext, high)
+    pa_sh_bar := bar_index
+if pa_act and low < pa_l
+    pa_sl_ext := na(pa_sl_ext) ? low : math.min(pa_sl_ext, low)
+    pa_sl_bar := bar_index
+// Eventos (cada uno una vez al día)
+ev_rc = pa_act and not pa_rc_hecha and close > pa_h
+ev_rv = pa_act and not pa_rv_hecha and close < pa_l
+ev_xv = pa_act and not pa_xv_hecha and not na(pa_sh_bar) and bar_index - pa_sh_bar < pa_vrev and close < pa_h
+ev_xc = pa_act and not pa_xc_hecha and not na(pa_sl_bar) and bar_index - pa_sl_bar < pa_vrev and close > pa_l
+// Prioridad: setup, FVG, impulsos y órdenes de impulso pendientes van antes
+pa_ok = pa_act and operable and strategy.position_size == 0 and ops_hoy < max_dia and pa_hoy < pa_max and not setup_pend and not (op_imp and not na(orden_bar)) and not (senal_c or senal_v or senal_fc or senal_fv or senal_ic or senal_iv) and not (cerrar_ses and fin_ny) and not ult_ny and not tope_dia and not parado_sl
+senal_pxc = pa_ok and pa_rev and ev_xc and dir_op != "Solo ventas"
+senal_pxv = pa_ok and pa_rev and ev_xv and dir_op != "Solo compras" and not senal_pxc
+senal_prc = pa_ok and pa_rup and ev_rc and dir_op != "Solo ventas" and (not pa_bias or bias_c) and (pa_vol == 0 or vol_rel >= pa_vol) and not senal_pxc and not senal_pxv
+senal_prv = pa_ok and pa_rup and ev_rv and dir_op != "Solo compras" and (not pa_bias or bias_v) and (pa_vol == 0 or vol_rel >= pa_vol) and not senal_pxc and not senal_pxv and not senal_prc
+if ev_rc
+    pa_rc_hecha := true
+if ev_rv
+    pa_rv_hecha := true
+if ev_xc
+    pa_xc_hecha := true
+if ev_xv
+    pa_xv_hecha := true
+pa_compra = senal_pxc or senal_prc
+pa_venta  = senal_pxv or senal_prv
+if pa_compra or pa_venta
+    compra = pa_compra
+    es_rev = senal_pxc or senal_pxv
+    ent = close
+    sl = compra ? (es_rev ? pa_sl_ext : low) - sl_buf * atr : (es_rev ? pa_sh_ext : high) + sl_buf * atr
+    riesgo = compra ? ent - sl : sl - ent
+    if riesgo > 0 and (pa_max_sl == 0 or riesgo <= pa_max_sl * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
+        tp = tope_tp(compra, ent, compra ? ent + pa_tp * riesgo : ent - pa_tp * riesgo)
+        rr = math.abs(tp - ent) / riesgo
+        nom = es_rev ? "NY reversión" : "NY ruptura"
+        if compra
+            strategy.entry("Compra", strategy.long, comment=nom + vol_txt, alert_message=ct_entrada(true, sl, tp))
+            strategy.exit("Salida compra", "Compra", stop=sl, limit=tp, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        else
+            strategy.entry("Venta", strategy.short, comment=nom + vol_txt, alert_message=ct_entrada(false, sl, tp))
+            strategy.exit("Salida venta", "Venta", stop=sl, limit=tp, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := pa_be
+        orden_bar := bar_index
+        ops_hoy += 1
+        pa_hoy += 1
+        op_setup := false
+        op_imp := false
+        op_stop := sl
+        ult_lbl := dibujar(compra, ent, sl, tp, (compra ? "▲ " : "▼ ") + (es_rev ? "REVERSIÓN NY" : "RUPTURA NY") + "\nTP " + str.tostring(rr, "#.#") + "R")
+        ult_ct := strategy.closedtrades
+        alert((compra ? "▲ " : "▼ ") + nom + (compra ? ", compra en " : ", venta en ") + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+// Máximo y mínimo del rango pre-apertura mientras se pueden tomar entradas
+plot(pa_on and pa_listo and pa_en_ent ? pa_h : na, "Máximo pre-apertura NY", color=color.new(color.orange, 0), style=plot.style_linebr, linewidth=1)
+plot(pa_on and pa_listo and pa_en_ent ? pa_l : na, "Mínimo pre-apertura NY", color=color.new(color.orange, 0), style=plot.style_linebr, linewidth=1)
 
 // Break even: cuando la operación va ganando be_r veces el riesgo, el SL pasa al precio de entrada.
 // Cierre por tiempo: si lleva max_velas_op velas abierta, se cierra.
