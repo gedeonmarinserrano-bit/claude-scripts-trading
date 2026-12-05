@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><title>Po3 Setup NY — Resumen</title>
+<style>
+@page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+body { font-family: Arial, Helvetica, sans-serif; font-size: 10.2pt; color: #222; line-height: 1.42; }
+h1 { font-size: 19pt; color: #1F4E79; margin: 0 0 2px; }
+.sub { color: #666; margin-bottom: 14px; font-size: 9.5pt; }
+h2 { font-size: 12.5pt; color: #fff; background: #1F4E79; padding: 4px 8px; margin: 16px 0 8px; break-after: avoid; }
+h3 { font-size: 10.8pt; color: #1F4E79; margin: 10px 0 4px; break-after: avoid; }
+p { margin: 4px 0 6px; }
+ul, ol { margin: 4px 0 6px 18px; padding: 0; }
+li { margin: 2px 0; }
+table { border-collapse: collapse; width: 100%; margin: 6px 0 8px; font-size: 9.4pt; break-inside: avoid; }
+th { background: #DCE6F1; text-align: left; }
+th, td { border: 1px solid #BFBFBF; padding: 3px 6px; vertical-align: top; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+.box { border-left: 4px solid #1F4E79; background: #F2F6FA; padding: 6px 10px; margin: 8px 0; break-inside: avoid; }
+.warn { border-left-color: #C00000; background: #FBEFEF; }
+.grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.card { border: 1px solid #BFBFBF; padding: 6px 8px; break-inside: avoid; }
+.card b { color: #1F4E79; }
+code { font-family: Consolas, monospace; background: #f2f2f2; padding: 0 3px; }
+.foot { color: #888; font-size: 8.5pt; margin-top: 14px; }
+</style></head><body>
+
+<h1>Po3 Setup NY — Resumen de la estrategia</h1>
+<div class="sub">MNQ (Micro Nasdaq) · gráfico de 5 minutos · TradingView → CrossTrade → Tradovate (Lucid) · configuración definitiva del 04/12/2026</div>
+
+<h2>1. Idea general</h2>
+<p>Estrategia automática para el Micro Nasdaq en velas de 5 minutos. Busca tres tipos de entrada, siempre <b>una sola posición a la vez y de 1 contrato</b>:</p>
+<div class="grid">
+  <div class="card"><b>Setup Po3</b><br>Manipulación (barrido de liquidez) + CHoCH a favor del bias. Es la entrada «clásica» de la estrategia.</div>
+  <div class="card"><b>FVG respetado</b><br>El precio vuelve a un hueco (FVG), mete la mecha y cierra fuera a favor. Entrada a mercado.</div>
+  <div class="card"><b>Impulso</b><br>Una o dos velas muy fuertes con volumen que rompen la zona. Orden límite en un retroceso del 30 %.</div>
+</div>
+<p>TradingView calcula todo con velas cerradas y, en cada orden, envía una alerta a CrossTrade, que la ejecuta en la cuenta de Tradovate con su SL y su TP.</p>
+
+<h2>2. Las tres entradas</h2>
+
+<h3>2.1 Setup Po3 (manipulación + CHoCH)</h3>
+<p>Funciona con una puntuación de 6 puntos; hacen falta <b>4 como mínimo</b>. Los 4 primeros son obligatorios:</p>
+<ol>
+  <li><b>Bias:</b> H1 a favor y H4 que no vaya en contra.</li>
+  <li><b>Horario:</b> con «todo el horario de mercado» se cumple siempre.</li>
+  <li><b>Manipulación:</b> barrido de un alto/bajo relevante — día anterior, semana anterior, Asia, Londres o Nueva York ya cerradas, altos/bajos iguales (EQH/EQL), último alto/bajo de H1 o H4 — o toque del 50 % de un FVG de M15 o H1.</li>
+  <li><b>Confirmación:</b> CHoCH a favor, como máximo 50 velas después de la manipulación, que no falla en la vela siguiente.</li>
+  <li><b>Filtros (+1):</b> comprar en descuento / vender en premium, rango del día por debajo del ATR diario y del movimiento esperado (VIX / 16).</li>
+  <li><b>SMT (+1):</b> divergencia con MES.</li>
+</ol>
+<table>
+<tr><th>Entrada</th><td>Orden límite en el FVG que deja el impulso del CHoCH (si no hay FVG, a mercado). Se cancela si el precio no vuelve en 5 velas.</td></tr>
+<tr><th>SL</th><td>Más allá del extremo de la manipulación + 0,1 × ATR.</td></tr>
+<tr><th>TP</th><td>Siguiente liquidez, con riesgo/beneficio mínimo de 1,5 y máximo de 3 R.</td></tr>
+<tr><th>Break even</th><td>A 0,5 R se mueve el SL a la entrada + 20 ticks (+8,5 $ netos).</td></tr>
+<tr><th>Límite</th><td>Máximo 4 setups por día. Sin prioridad sobre las demás entradas.</td></tr>
+</table>
+
+<h3>2.2 FVG respetado</h3>
+<ul>
+  <li>El precio vuelve por primera vez a un FVG del gráfico (tamaño mínimo 0,15 × ATR, válido durante 18 velas), mete la mecha dentro y la vela cierra fuera, a favor del FVG.</li>
+  <li>Solo a favor del bias de H1 (con H4 que no vaya en contra) <b>y</b> de la estructura swing del gráfico (pivotes de 10 velas).</li>
+  <li>La vela de entrada necesita al menos 0,65 veces el volumen medio de 20 velas.</li>
+  <li>Solo de 06:00 a 22:00 (hora de Madrid), descontando las franjas bloqueadas del apartado 3.</li>
+</ul>
+<table>
+<tr><th>Entrada</th><td>A mercado, al cierre de la vela que respeta el FVG.</td></tr>
+<tr><th>SL</th><td>Más allá del FVG + 0,1 × ATR.</td></tr>
+<tr><th>TP</th><td>Siguiente liquidez, como máximo 3 R.</td></tr>
+<tr><th>Break even</th><td>A 1 R → entrada + 20 ticks.</td></tr>
+</table>
+
+<h3>2.3 Impulso</h3>
+<ul>
+  <li>Una o dos velas que recorren al menos 1,5 × ATR, con la última cerrando en su 30 % final, volumen de al menos 1,2 veces la media y que rompen el alto/bajo de las últimas 12 velas.</li>
+  <li><b>Sin filtro de bias de H1</b> y sin filtro de estructura.</li>
+  <li>Solo en dos horarios (Madrid): <b>02:00–08:00</b> y <b>14:00–17:00</b>. Como de 12:00 a 16:00 está bloqueado, el segundo horario en la práctica es <b>16:00–17:00</b>.</li>
+  <li>Tras <b>3 SL de impulso</b> en el día, no hay más impulsos ese día. Estos SL van <b>aparte</b> de la regla de «SL seguidos».</li>
+</ul>
+<table>
+<tr><th>Entrada</th><td>Orden límite en un retroceso del 30 % del impulso.</td></tr>
+<tr><th>SL</th><td>Más allá del inicio del impulso + 0,1 × ATR.</td></tr>
+<tr><th>TP</th><td>5,75 R fijo (sin trailing).</td></tr>
+<tr><th>Break even</th><td>A 1 R → entrada + 20 ticks.</td></tr>
+</table>
+
+<h2>3. Cuándo no opera</h2>
+<table>
+<tr><th>Franja (hora de Madrid)</th><th>Hora de Nueva York</th><th>Motivo</th></tr>
+<tr><td>12:00–16:00</td><td>06:00–10:00</td><td>Apertura de NY: peores resultados en las pruebas.</td></tr>
+<tr><td>20:00–01:00</td><td>14:00–19:00</td><td>Tarde de NY: peores resultados en las pruebas.</td></tr>
+<tr><td>08:00–09:00</td><td>02:00–03:00</td><td>Perdió 165 $ en 10 operaciones (40 % de acierto) en las pruebas.</td></tr>
+<tr><td>21:30–22:00</td><td>15:30–16:00</td><td>Últimos 30 minutos de NY: no se abren operaciones nuevas.</td></tr>
+</table>
+<ul>
+  <li><b>Dentro de un rango</b> (caja lateral detectada o Choppiness Index &gt; 61,8): ni señales ni órdenes pendientes, hasta que una vela cierra fuera de la caja con margen.</li>
+  <li>Al terminar la sesión de Nueva York (22:00 Madrid) se cierra cualquier posición abierta.</li>
+</ul>
+<div class="box">Las franjas se escriben en hora de Nueva York. Madrid = NY + 6 h, salvo en las semanas de cambio de hora (finales de marzo y de finales de octubre a principios de noviembre), en que la diferencia es de 5 h.</div>
+
+<h2>4. Gestión del riesgo</h2>
+<table>
+<tr><th>Regla</th><th>Valor</th><th>Qué hace</th></tr>
+<tr><td>Tamaño</td><td>1 contrato</td><td>Una sola posición a la vez.</td></tr>
+<tr><td>Máximo de operaciones al día</td><td>10</td><td>Contando todas las entradas.</td></tr>
+<tr><td>SL seguidos</td><td>3</td><td>Tras 3 SL seguidos (setup y FVG) no opera más ese día. Un BE o un TP corta la racha.</td></tr>
+<tr><td>SL de impulso</td><td>3 al día</td><td>Tras 3 SL de impulso, no más impulsos ese día.</td></tr>
+<tr><td>Pérdida máxima diaria</td><td>400 $</td><td>No abre una operación cuyo SL pudiera pasar de 400 $ en el día; si se llega al límite, cierra todo y para.</td></tr>
+<tr><td>Break even con beneficio</td><td>+20 ticks</td><td>+8,5 $ netos tras comisión y deslizamiento.</td></tr>
+<tr><td>Modo evaluación de fondeo</td><td>Desactivado</td><td>Si se activa: acerca el TP para no pasar de la ganancia diaria máxima y deja de operar a menos de 25 $ del tope.</td></tr>
+</table>
+<p>El riesgo de cada operación en dólares es: puntos de SL × 2 $ + 1 $ de comisión + 1 $ de deslizamiento.</p>
+<div class="box">Reglas de Lucid: pérdida diaria 600 $ y drawdown máximo de 1.000 $ (trailing, al cierre del día). Con 400 $ de límite diario queda margen frente a los 600 $ y no se gasta casi la mitad del drawdown en un solo día.</div>
+
+<h2>5. Resultados del backtest</h2>
+<p>Periodo: 12/10/2026 – 04/12/2026 (unas 8 semanas, el histórico de 5 minutos disponible en TradingView). 1 contrato, comisión 0,5 $ por contrato y 1 tick de deslizamiento.</p>
+<table>
+<tr><th>Neto</th><th class="n">Operaciones</th><th class="n">% acierto</th><th class="n">Profit factor</th><th class="n">Drawdown máx. (cerradas)</th><th class="n">Peor día</th></tr>
+<tr><td><b>+9.456 $</b></td><td class="n">99</td><td class="n">65 %</td><td class="n">3,69</td><td class="n">394 $</td><td class="n">−394 $ (10/11)</td></tr>
+</table>
+<table>
+<tr><th>Tipo de entrada</th><th class="n">Operaciones</th><th class="n">Neto</th></tr>
+<tr><td>Impulso</td><td class="n">48</td><td class="n">+5.639 $</td></tr>
+<tr><td>FVG respetado</td><td class="n">41</td><td class="n">+3.471 $</td></tr>
+<tr><td>Setup Po3</td><td class="n">10</td><td class="n">+346 $</td></tr>
+</table>
+<table>
+<tr><th>Semana</th><th class="n">12/10</th><th class="n">19/10</th><th class="n">26/10</th><th class="n">02/11</th><th class="n">09/11</th><th class="n">16/11</th><th class="n">23/11</th><th class="n">30/11</th></tr>
+<tr><td>Neto ($)</td><td class="n">+532,5</td><td class="n">+802,5</td><td class="n">+551</td><td class="n">+1.656</td><td class="n">+1.318,5</td><td class="n">+3.127,5</td><td class="n">+1.129,5</td><td class="n">+338,5</td></tr>
+</table>
+<p>Todas las semanas en positivo; media de unos 1.180 $ por semana. Por meses: octubre +1.886 $, noviembre +7.171,5 $, diciembre (hasta el día 4) +398,5 $.</p>
+<div class="box warn"><b>Ojo:</b> son solo 8 semanas de datos, con un mes de noviembre muy bueno. Los impulsos ganan mucho con pocos TP grandes (unos 800 $ cada uno) y muchos SL pequeños (unos 110 $), así que habrá rachas de varios días seguidos en pérdidas. Lo que confirma la estrategia es comparar cada semana en real con el backtest.</div>
+
+<h2>6. Automatización (CrossTrade → Tradovate)</h2>
+<ul>
+  <li>Cuenta: Tradovate / Lucid. Instrumento <code>MNQ1!</code>, 1 contrato. Cierre de posición con el comando <code>flatten</code>.</li>
+  <li>Alerta de TradingView: condición «<b>Solo ejecuciones de órdenes</b>», notificación por Webhook URL de CrossTrade.</li>
+  <li>Mensaje de la alerta (3 líneas):<br><code>key=TU_CLAVE;</code><br><code>account=TU_CUENTA;</code><br><code>{{strategy.order.alert_message}}</code></li>
+  <li>El break even lo ejecuta TradingView: cuando toca, cierra con <code>flatten</code>. En Tradovate no verás moverse la línea del SL.</li>
+</ul>
+<div class="box warn">
+<b>Normas de seguridad y de uso</b>
+<ul>
+  <li>La clave de CrossTrade va <b>solo</b> en el mensaje de la alerta, nunca en el código ni en papel. Tapa la línea <code>key=</code> en cualquier captura; si se ha visto, regenérala en CrossTrade.</li>
+  <li>Después de <b>cualquier</b> cambio de código o de ajustes: borra la alerta y créala de nuevo, <b>sin ninguna posición abierta</b>.</li>
+  <li>Las pruebas se hacen en «Po3 Setup NY (pruebas)»; solo lo que mejora en el backtest pasa a la estrategia en real.</li>
+</ul>
+</div>
+
+<div class="foot">Documentos relacionados: Po3_Setup_ajustes (hoja de ajustes), Po3_Setup_estrategia.pdf (código). Generado el 05/12/2026.</div>
+</body></html>
