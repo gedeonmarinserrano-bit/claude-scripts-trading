@@ -151,6 +151,9 @@ pa_rng     = input.session("0200-0930", "Rango pre-apertura (hora NY)", group=g_
 pa_ent     = input.session("0930-1130", "Entradas permitidas (hora NY)", group=g_pa, tooltip="09:30-11:30 NY = 15:30-17:30 Madrid.")
 pa_rup     = input.bool(true, "Ruptura: una vela cierra fuera del rango", group=g_pa, tooltip="Solo la primera vela que cierra por encima del máximo (compra) o por debajo del mínimo (venta). Entrada a mercado, SL al otro extremo de la vela de ruptura.")
 pa_rev     = input.bool(true, "Reversión: barre el máximo/mínimo y vuelve a cerrar dentro", group=g_pa, tooltip="El precio pasa del máximo (o del mínimo) y una vela vuelve a cerrar dentro del rango. Vale tanto una mecha que barre como una ruptura que falla. Entrada a mercado en contra, SL más allá del extremo del barrido.")
+pa_rmodo   = input.string("Retesteo del nivel roto", "Entrada de la ruptura", options=["Al cierre de la vela de ruptura", "Retesteo del nivel roto"], group=g_pa, tooltip="Al cierre: entra a mercado en la vela que rompe, con el SL al otro extremo de esa vela. Retesteo: tras la vela que rompe se pone una orden límite en el nivel roto (el máximo para compras, el mínimo para ventas) y solo entra si el precio vuelve a tocarlo; SL a una distancia fija del nivel. Evita entrar en las velas enormes de la apertura.")
+pa_rt_vel  = input.int(6, "Retesteo: velas para que vuelva al nivel (si no, se cancela)", minval=1, maxval=30, group=g_pa)
+pa_rt_sl   = input.float(0.5, "Retesteo: SL al otro lado del nivel (× ATR)", minval=0.1, step=0.05, group=g_pa)
 pa_vrev    = input.int(3, "La reversión vale si vuelve dentro en … velas como máximo", minval=1, maxval=12, group=g_pa)
 pa_bias    = input.bool(false, "Ruptura solo a favor del bias de H1", group=g_pa)
 pa_vol     = input.float(0, "Volumen mínimo de la vela de ruptura (× media de 20, 0 = no mirar)", minval=0, step=0.1, group=g_pa)
@@ -1222,6 +1225,9 @@ var float pa_h = na
 var float pa_l = na
 var bool  pa_listo = false
 var int   pa_hoy = 0
+var int   pa_ord = na         // vela en que se puso la última orden de NY (para su propia caducidad)
+var bool  pa_ord_c = false     // esa orden es de compra
+var bool  pa_vivo = false      // hay una orden de retesteo de NY esperando a llenarse
 var bool  pa_rc_hecha = false    // ya hubo ruptura alcista hoy
 var bool  pa_rv_hecha = false    // ya hubo ruptura bajista hoy
 var bool  pa_xc_hecha = false    // ya hubo reversión alcista (tras barrer el mínimo)
@@ -1264,8 +1270,16 @@ ev_rc = pa_act and not pa_rc_hecha and close > pa_h
 ev_rv = pa_act and not pa_rv_hecha and close < pa_l
 ev_xv = pa_act and not pa_xv_hecha and not na(pa_sh_bar) and bar_index - pa_sh_bar < pa_vrev and close < pa_h
 ev_xc = pa_act and not pa_xc_hecha and not na(pa_sl_bar) and bar_index - pa_sl_bar < pa_vrev and close > pa_l
+// Orden de retesteo de NY aún sin llenar: si otra entrada abre en sentido contrario, se cancela
+if pa_vivo and (strategy.position_size != 0 or na(pa_ord) or bar_index - pa_ord > pa_rt_vel)
+    pa_vivo := false
+pa_pend = pa_vivo
+if pa_pend and (pa_ord_c ? (senal_v or senal_fv or senal_iv) : (senal_c or senal_fc or senal_ic))
+    strategy.cancel(pa_ord_c ? "Compra" : "Venta")
+    pa_ord := na
+    pa_vivo := false
 // Prioridad: setup, FVG, impulsos y órdenes de impulso pendientes van antes
-pa_ok = pa_act and operable and strategy.position_size == 0 and ops_hoy < max_dia and pa_hoy < pa_max and not setup_pend and not (op_imp and not na(orden_bar)) and not (senal_c or senal_v or senal_fc or senal_fv or senal_ic or senal_iv) and not (cerrar_ses and fin_ny) and not ult_ny and not tope_dia and not parado_sl
+pa_ok = not pa_pend and pa_act and operable and strategy.position_size == 0 and ops_hoy < max_dia and pa_hoy < pa_max and not setup_pend and not (op_imp and not na(orden_bar)) and not (senal_c or senal_v or senal_fc or senal_fv or senal_ic or senal_iv) and not (cerrar_ses and fin_ny) and not ult_ny and not tope_dia and not parado_sl
 senal_pxc = pa_ok and pa_rev and ev_xc and dir_op != "Solo ventas"
 senal_pxv = pa_ok and pa_rev and ev_xv and dir_op != "Solo compras" and not senal_pxc
 senal_prc = pa_ok and pa_rup and ev_rc and dir_op != "Solo ventas" and (not pa_bias or bias_c) and (pa_vol == 0 or vol_rel >= pa_vol) and not senal_pxc and not senal_pxv
@@ -1283,19 +1297,26 @@ pa_venta  = senal_pxv or senal_prv
 if pa_compra or pa_venta
     compra = pa_compra
     es_rev = senal_pxc or senal_pxv
-    ent = close
-    sl = compra ? (es_rev ? pa_sl_ext : low) - sl_buf * atr : (es_rev ? pa_sh_ext : high) + sl_buf * atr
+    // Ruptura con retesteo: orden límite en el nivel roto
+    retest = not es_rev and pa_rmodo == "Retesteo del nivel roto"
+    nivel = compra ? pa_h : pa_l
+    ent = retest ? nivel : close
+    sl = retest ? (compra ? nivel - pa_rt_sl * atr : nivel + pa_rt_sl * atr) : compra ? (es_rev ? pa_sl_ext : low) - sl_buf * atr : (es_rev ? pa_sh_ext : high) + sl_buf * atr
+    sl := math.round_to_mintick(sl)
     riesgo = compra ? ent - sl : sl - ent
     if riesgo > 0 and (pa_max_sl == 0 or riesgo <= pa_max_sl * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
         tp = tope_tp(compra, ent, compra ? ent + pa_tp * riesgo : ent - pa_tp * riesgo)
         rr = math.abs(tp - ent) / riesgo
-        nom = es_rev ? "NY reversión" : "NY ruptura"
+        nom = es_rev ? "NY reversión" : retest ? "NY ruptura retesteo" : "NY ruptura"
         if compra
-            strategy.entry("Compra", strategy.long, comment=nom + vol_txt, alert_message=ct_entrada(true, sl, tp))
+            strategy.entry("Compra", strategy.long, limit=retest ? ent : na, comment=nom + vol_txt, alert_message=ct_entrada(true, sl, tp))
             strategy.exit("Salida compra", "Compra", stop=sl, limit=tp, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         else
-            strategy.entry("Venta", strategy.short, comment=nom + vol_txt, alert_message=ct_entrada(false, sl, tp))
+            strategy.entry("Venta", strategy.short, limit=retest ? ent : na, comment=nom + vol_txt, alert_message=ct_entrada(false, sl, tp))
             strategy.exit("Salida venta", "Venta", stop=sl, limit=tp, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        pa_ord := bar_index
+        pa_ord_c := compra
+        pa_vivo := retest
         op_tp := tp
         op_r  := riesgo
         op_be := false
@@ -1306,7 +1327,7 @@ if pa_compra or pa_venta
         op_setup := false
         op_imp := false
         op_stop := sl
-        ult_lbl := dibujar(compra, ent, sl, tp, (compra ? "▲ " : "▼ ") + (es_rev ? "REVERSIÓN NY" : "RUPTURA NY") + "\nTP " + str.tostring(rr, "#.#") + "R")
+        ult_lbl := dibujar(compra, ent, sl, tp, (compra ? "▲ " : "▼ ") + (es_rev ? "REVERSIÓN NY" : retest ? "RUPTURA NY (retesteo)" : "RUPTURA NY") + "\nTP " + str.tostring(rr, "#.#") + "R")
         ult_ct := strategy.closedtrades
         alert((compra ? "▲ " : "▼ ") + nom + (compra ? ", compra en " : ", venta en ") + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
 // Máximo y mínimo del rango pre-apertura mientras se pueden tomar entradas
@@ -1340,7 +1361,9 @@ if strategy.position_size == 0
 
 // Orden límite que no se llena a tiempo, o pendiente cuando el precio entra en rango o en la franja sin
 // operar: se cancela
-if strategy.position_size == 0 and not na(orden_bar) and (bar_index - orden_bar > vence_lim or ((dentro_rango or (en_bloq and not (op_setup and s_libre))) and bar_index > orden_bar))
+// La orden de retesteo de NY tiene su propio plazo y no la cancelan la franja sin operar ni los rangos
+es_ny_ord = not na(pa_ord) and orden_bar == pa_ord
+if strategy.position_size == 0 and not na(orden_bar) and (bar_index - orden_bar > (es_ny_ord ? pa_rt_vel : vence_lim) or (not es_ny_ord and (dentro_rango or (en_bloq and not (op_setup and s_libre))) and bar_index > orden_bar))
     strategy.cancel("Compra")
     strategy.cancel("Venta")
     if not na(ult_lbl) and strategy.opentrades == 0 and strategy.closedtrades == ult_ct
