@@ -157,7 +157,7 @@ ct_instr   = input.string("MNQ1!", "Instrumento", group=g_ct, tooltip="Cada orde
 ct_qty     = input.int(1, "Contratos", minval=1, maxval=50, group=g_ct)
 ct_cierre  = input.string("flatten", "Comando para cerrar la posición", group=g_ct)
 ct_sync    = input.int(2, "Margen de sincronización con Tradovate (ticks)", minval=0, maxval=20, group=g_ct, tooltip="TradingView y Tradovate tienen datos distintos y a veces el precio toca el SL o el TP en uno y en el otro se queda a uno o dos ticks. Con este margen, la estrategia sale en TradingView unos ticks antes que las órdenes de Tradovate (SL y TP algo más cerca), así que es TradingView quien cierra primero y manda el cierre a Tradovate; las órdenes de SL y TP de Tradovate siguen puestas en su sitio como seguridad. Evita que TradingView se quede con una operación abierta que en Tradovate ya está cerrada y bloquee otras entradas.")
-ct_reset   = input.time(timestamp("01 Jan 2000 00:00 +0000"), "Cerrar en TradingView las operaciones abiertas antes de", group=g_ct, tooltip="Para cuando TradingView se queda con una operación abierta que en Tradovate ya está cerrada. Pon aquí la fecha y hora de ahora: la operación de la estrategia abierta antes de ese momento se cierra en TradingView (y manda el cierre a Tradovate, que no hace nada si ya está cerrada). No afecta a las operaciones que se abran después. Después de cambiarlo, vuelve a crear la alerta.")
+ct_reset   = input.bool(false, "Cerrar ya en TradingView la operación que siga abierta", group=g_ct, tooltip="Para cuando TradingView se queda con una operación abierta que en Tradovate ya está cerrada. Marca la casilla y vuelve a crear la alerta: la operación que estaba abierta al cargar la estrategia se cierra en TradingView en la última vela (y manda el cierre a Tradovate, que no hace nada si ya está cerrada). Las operaciones que se abran después no se tocan. Desmárcala cuando se haya cerrado.")
 
 // ─────────────────────────────
 // DATOS BASE
@@ -1114,8 +1114,10 @@ if senal_iv
         ult_ct := strategy.closedtrades
         alert("▼ Impulso, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
 
-// Cierre manual en TradingView de una operación desincronizada (abierta antes de la hora elegida)
-if strategy.position_size != 0 and time >= ct_reset and strategy.opentrades.entry_time(0) < ct_reset
+// Cierre manual en TradingView de una operación desincronizada: la que ya estaba abierta al cargar la
+// estrategia (timenow en la primera vela = momento de la carga o de crear la alerta)
+var int t_carga = timenow
+if ct_reset and strategy.position_size != 0 and strategy.opentrades.entry_time(0) < t_carga and (barstate.islast or barstate.isrealtime)
     strategy.close_all(comment="Cierre manual", immediately=true, alert_message=ct_cerrar)
 
 // Break even: cuando la operación va ganando be_r veces el riesgo, el SL pasa al precio de entrada.
