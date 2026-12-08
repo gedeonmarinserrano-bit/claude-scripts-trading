@@ -65,7 +65,6 @@ tp_max_r   = input.float(3, "TP máximo (R): si la liquidez está más lejos, el
 be_r       = input.float(1.0, "Mover el SL a la entrada (break even) al ir ganando … R (0 = no)", minval=0, step=0.25, group=g_rg, tooltip="Para las entradas por FVG respetado. El setup tiene su propio valor justo debajo.")
 be_setup   = input.float(0.5, "Break even del setup (R, 0 = no)", minval=0, step=0.1, group=g_rg, tooltip="El SL del setup va detrás del extremo de la manipulación y suele ser más ancho, así que muchas operaciones que acaban en SL llegan antes a ir ganando 0,5-0,8R. Con un valor menor que 1 (por ejemplo 0,7) el SL pasa antes a la entrada.")
 be_ticks   = input.int(20, "Break even con beneficio (ticks por encima de la entrada, 0 = en la entrada)", minval=0, maxval=40, group=g_rg, tooltip="Al pasar a break even el SL no se pone justo en la entrada sino unos ticks a favor, para cubrir comisión y deslizamiento y cerrar con una pequeña ganancia. En el MNQ 1 tick = 0,25 puntos = 0,50 $; 8 ticks = 2 puntos = 4 $. Las operaciones que hoy salen en BE con -1,5 $ pasarían a ser pequeñas ganadoras.")
-be_cierre  = input.bool(true, "Mover a break even solo si la vela cierra más allá del precio del BE", group=g_rg, tooltip="El break even se mira al cierre de la vela. Si la mecha llegó al nivel pero la vela cierra por debajo del precio del BE (entrada + ticks), al poner ahí el stop saltaría enseguida y cerraría con pérdida aunque ponga BE. Con la casilla marcada se espera a una vela que cierre por encima (por debajo en ventas).")
 max_velas_op = input.int(0, "Cerrar la operación tras … velas abierta (0 = no)", minval=0, maxval=500, group=g_rg)
 cerrar_ses = input.bool(true, "No dejar nada abierto al terminar la sesión de Nueva York (16:00 NY = 22:00 Madrid)", group=g_rg, tooltip="En la última vela antes de las 16:00 NY se cierra la operación abierta y se cancela la orden pendiente. Esa vela ya no da señales.")
 min_fin_ny = input.int(30, "No abrir operaciones en los últimos … minutos de NY (0 = no)", minval=0, maxval=120, group=g_rg, tooltip="Por defecto, de 15:30 a 16:00 NY (21:30-22:00 Madrid) no se abren operaciones nuevas: no les da tiempo a desarrollarse y se cierran solas al final de la sesión.")
@@ -73,7 +72,6 @@ parar_sl   = input.bool(true, "Dejar de operar hasta el día siguiente tras vari
 n_sl_seg   = input.int(3, "SL seguidos", minval=1, maxval=10, group=g_rg, inline="psl", tooltip="Cuenta solo las operaciones que terminan en su SL. Una operación ganadora o cerrada en break even corta la racha. Al empezar el día (18:00 NY) la cuenta vuelve a cero.")
 fondeo     = input.bool(false, "Evaluación de fondeo: ganancia máxima por día", group=g_rg, inline="fondeo")
 max_gan_dia = input.float(425, "$", minval=50, step=25, group=g_rg, inline="fondeo", tooltip="Para las reglas de consistencia de las cuentas de fondeo. El TP de cada operación se acerca lo necesario para que, si se cumple, la ganancia del día (operaciones cerradas, con comisiones) no pase de esta cifra. Cuando a la ganancia del día le quedan menos de 25 $ para el tope, no se abren más operaciones hasta el día siguiente. Las pérdidas no cambian.")
-fondeo_rr  = input.bool(true, "Con el tope de fondeo, no entrar si el riesgo/beneficio queda por debajo del mínimo", group=g_rg, tooltip="Cuando el tope de ganancia diaria acerca el TP, el riesgo/beneficio de la operación baja. Con la casilla marcada, si baja del 'Riesgo/beneficio mínimo' del apartado Señal, no se entra (no merece la pena arriesgar 100 $ para ganar 30 $).")
 max_perd_dia = input.float(400, "Pérdida máxima por día ($, 0 = sin límite)", minval=0, step=25, group=g_rg, tooltip="Cuenta lo perdido hoy (operaciones cerradas y la abierta). No se abre una operación si su SL, con comisiones y deslizamiento, haría pasar la pérdida del día de este límite. Si aun así se llega al límite (hueco de precio), se cierra todo y no se opera más ese día.")
 
 g_f        = "Filtros (suman un punto si se cumplen todos los activados)"
@@ -958,27 +956,26 @@ if senal_c
         tp_nom := tp_f != tp ? "tope del día" : tp_nom
         tp := tp_f
         rr = (tp - ent) / riesgo
-        if not (fondeo and fondeo_rr and rr < min_rr)
-            if prio_setup and strategy.position_size != 0
-                strategy.close_all(comment="Cede al setup", immediately=true, alert_message=ct_cerrar)
-            strategy.entry("Compra", strategy.long, limit=na(mc_fvg) ? na : ent, comment="Setup " + str.tostring(punt_c) + "/6" + vol_txt, alert_message=ct_entrada(true, sl, tp))
-            strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
-            op_tp := tp
-            op_r  := riesgo
-            op_be := false
-            op_ber := be_setup
-            orden_bar := bar_index
-            if prio_setup
-                ops_setup += 1
-            else
-                ops_hoy += 1
-            op_setup := true
-            op_imp := false
-            op_stop := sl
-            ult_lbl := dibujar(true, ent, sl, tp, "▲ SETUP " + str.tostring(punt_c) + "/6\nBarrido " + mc_txt + (smt_c ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
-            ult_ct := strategy.closedtrades
-            alert("▲ Setup de compra " + str.tostring(punt_c) + "/6 en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
-            mc_bar := na
+        if prio_setup and strategy.position_size != 0
+            strategy.close_all(comment="Cede al setup", immediately=true, alert_message=ct_cerrar)
+        strategy.entry("Compra", strategy.long, limit=na(mc_fvg) ? na : ent, comment="Setup " + str.tostring(punt_c) + "/6" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+        strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_setup
+        orden_bar := bar_index
+        if prio_setup
+            ops_setup += 1
+        else
+            ops_hoy += 1
+        op_setup := true
+        op_imp := false
+        op_stop := sl
+        ult_lbl := dibujar(true, ent, sl, tp, "▲ SETUP " + str.tostring(punt_c) + "/6\nBarrido " + mc_txt + (smt_c ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
+        ult_ct := strategy.closedtrades
+        alert("▲ Setup de compra " + str.tostring(punt_c) + "/6 en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
+        mc_bar := na
 
 if senal_v
     ent = na(mv_fvg) ? close : math.max(mv_fvg, close)
@@ -993,27 +990,26 @@ if senal_v
         tp_nom := tp_f != tp ? "tope del día" : tp_nom
         tp := tp_f
         rr = (ent - tp) / riesgo
-        if not (fondeo and fondeo_rr and rr < min_rr)
-            if prio_setup and strategy.position_size != 0
-                strategy.close_all(comment="Cede al setup", immediately=true, alert_message=ct_cerrar)
-            strategy.entry("Venta", strategy.short, limit=na(mv_fvg) ? na : ent, comment="Setup " + str.tostring(punt_v) + "/6" + vol_txt, alert_message=ct_entrada(false, sl, tp))
-            strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
-            op_tp := tp
-            op_r  := riesgo
-            op_be := false
-            op_ber := be_setup
-            orden_bar := bar_index
-            if prio_setup
-                ops_setup += 1
-            else
-                ops_hoy += 1
-            op_setup := true
-            op_imp := false
-            op_stop := sl
-            ult_lbl := dibujar(false, ent, sl, tp, "▼ SETUP " + str.tostring(punt_v) + "/6\nBarrido " + mv_txt + (smt_v ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
-            ult_ct := strategy.closedtrades
-            alert("▼ Setup de venta " + str.tostring(punt_v) + "/6 en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
-            mv_bar := na
+        if prio_setup and strategy.position_size != 0
+            strategy.close_all(comment="Cede al setup", immediately=true, alert_message=ct_cerrar)
+        strategy.entry("Venta", strategy.short, limit=na(mv_fvg) ? na : ent, comment="Setup " + str.tostring(punt_v) + "/6" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+        strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_setup
+        orden_bar := bar_index
+        if prio_setup
+            ops_setup += 1
+        else
+            ops_hoy += 1
+        op_setup := true
+        op_imp := false
+        op_stop := sl
+        ult_lbl := dibujar(false, ent, sl, tp, "▼ SETUP " + str.tostring(punt_v) + "/6\nBarrido " + mv_txt + (smt_v ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
+        ult_ct := strategy.closedtrades
+        alert("▼ Setup de venta " + str.tostring(punt_v) + "/6 en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
+        mv_bar := na
 
 // Entrada por FVG respetado: a mercado, SL al otro lado del FVG
 if senal_fc
@@ -1028,21 +1024,20 @@ if senal_fc
         tp_nom := tp_f != tp ? "tope del día" : tp_nom
         tp := tp_f
         rr = (tp - ent) / riesgo
-        if not (fondeo and fondeo_rr and rr < min_rr)
-            strategy.entry("Compra", strategy.long, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(true, sl, tp))
-            strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
-            op_tp := tp
-            op_r  := riesgo
-            op_be := false
-            op_ber := be_r
-            orden_bar := bar_index
-            ops_hoy += 1
-            op_setup := false
-            op_imp := false
-            op_stop := sl
-            ult_lbl := dibujar(true, ent, sl, tp, "▲ FVG RESPETADO\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
-            ult_ct := strategy.closedtrades
-            alert("▲ FVG respetado, compra en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
+        strategy.entry("Compra", strategy.long, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+        strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_r
+        orden_bar := bar_index
+        ops_hoy += 1
+        op_setup := false
+        op_imp := false
+        op_stop := sl
+        ult_lbl := dibujar(true, ent, sl, tp, "▲ FVG RESPETADO\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
+        ult_ct := strategy.closedtrades
+        alert("▲ FVG respetado, compra en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
 
 if senal_fv
     ent = close
@@ -1056,21 +1051,20 @@ if senal_fv
         tp_nom := tp_f != tp ? "tope del día" : tp_nom
         tp := tp_f
         rr = (ent - tp) / riesgo
-        if not (fondeo and fondeo_rr and rr < min_rr)
-            strategy.entry("Venta", strategy.short, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(false, sl, tp))
-            strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
-            op_tp := tp
-            op_r  := riesgo
-            op_be := false
-            op_ber := be_r
-            orden_bar := bar_index
-            ops_hoy += 1
-            op_setup := false
-            op_imp := false
-            op_stop := sl
-            ult_lbl := dibujar(false, ent, sl, tp, "▼ FVG RESPETADO\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
-            ult_ct := strategy.closedtrades
-            alert("▼ FVG respetado, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
+        strategy.entry("Venta", strategy.short, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+        strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_r
+        orden_bar := bar_index
+        ops_hoy += 1
+        op_setup := false
+        op_imp := false
+        op_stop := sl
+        ult_lbl := dibujar(false, ent, sl, tp, "▼ FVG RESPETADO\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
+        ult_ct := strategy.closedtrades
+        alert("▼ FVG respetado, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
 
 // Entrada por impulso: a favor del movimiento brusco, en un retroceso (orden límite) o a mercado; SL al otro
 // lado del impulso y TP a imp_tp R
@@ -1082,21 +1076,20 @@ if senal_ic
     if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
         tp = tope_tp(true, ent, ent + imp_tp * riesgo)
         rr = (tp - ent) / riesgo
-        if not (fondeo and fondeo_rr and rr < min_rr)
-            strategy.entry("Compra", strategy.long, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(true, sl, tp))
-            strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
-            op_tp := tp
-            op_r  := riesgo
-            op_be := false
-            op_ber := be_r
-            orden_bar := bar_index
-            ops_hoy += 1
-            op_setup := false
-            op_imp := true
-            op_stop := sl
-            ult_lbl := dibujar(true, ent, sl, tp, "▲ IMPULSO\nTP " + str.tostring(rr, "#.#") + "R")
-            ult_ct := strategy.closedtrades
-            alert("▲ Impulso, compra en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+        strategy.entry("Compra", strategy.long, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(true, sl, tp))
+        strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_r
+        orden_bar := bar_index
+        ops_hoy += 1
+        op_setup := false
+        op_imp := true
+        op_stop := sl
+        ult_lbl := dibujar(true, ent, sl, tp, "▲ IMPULSO\nTP " + str.tostring(rr, "#.#") + "R")
+        ult_ct := strategy.closedtrades
+        alert("▲ Impulso, compra en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
 
 if senal_iv
     a_merc = imp_modo == "A mercado"
@@ -1106,21 +1099,20 @@ if senal_iv
     if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
         tp = tope_tp(false, ent, ent - imp_tp * riesgo)
         rr = (ent - tp) / riesgo
-        if not (fondeo and fondeo_rr and rr < min_rr)
-            strategy.entry("Venta", strategy.short, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(false, sl, tp))
-            strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
-            op_tp := tp
-            op_r  := riesgo
-            op_be := false
-            op_ber := be_r
-            orden_bar := bar_index
-            ops_hoy += 1
-            op_setup := false
-            op_imp := true
-            op_stop := sl
-            ult_lbl := dibujar(false, ent, sl, tp, "▼ IMPULSO\nTP " + str.tostring(rr, "#.#") + "R")
-            ult_ct := strategy.closedtrades
-            alert("▼ Impulso, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+        strategy.entry("Venta", strategy.short, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(false, sl, tp))
+        strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_r
+        orden_bar := bar_index
+        ops_hoy += 1
+        op_setup := false
+        op_imp := true
+        op_stop := sl
+        ult_lbl := dibujar(false, ent, sl, tp, "▼ IMPULSO\nTP " + str.tostring(rr, "#.#") + "R")
+        ult_ct := strategy.closedtrades
+        alert("▼ Impulso, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
 
 // Cierre manual en TradingView de una operación desincronizada: la que ya estaba abierta al cargar la
 // estrategia (timenow en la primera vela = momento de la carga o de crear la alerta)
@@ -1135,11 +1127,10 @@ if strategy.position_size != 0 and cerrada
     entp  = strategy.position_avg_price
     ber = na(op_ber) ? be_r : op_ber
     if ber > 0 and not op_be and not na(op_r) and (largo ? high - entp >= ber * op_r : entp - low >= ber * op_r)
+        op_be := true
         be_px = largo ? entp + be_ticks * syminfo.mintick : entp - be_ticks * syminfo.mintick
-        if not be_cierre or (largo ? close > be_px : close < be_px)
-            op_be := true
-            op_stop := be_px
-            strategy.exit(largo ? "Salida compra" : "Salida venta", largo ? "Compra" : "Venta", stop=be_px, limit=largo ? op_tp - ct_sync * syminfo.mintick : op_tp + ct_sync * syminfo.mintick, comment_loss="BE", comment_profit="TP", alert_message=ct_cerrar)
+        op_stop := be_px
+        strategy.exit(largo ? "Salida compra" : "Salida venta", largo ? "Compra" : "Venta", stop=be_px, limit=largo ? op_tp - ct_sync * syminfo.mintick : op_tp + ct_sync * syminfo.mintick, comment_loss="BE", comment_profit="TP", alert_message=ct_cerrar)
     // Trailing de los impulsos: el SL sigue al máximo (mínimo) a imp_tr_dis R, desde que se ha ido ganando imp_tr_ini R
     op_ext := na(op_ext) ? (largo ? high : low) : (largo ? math.max(op_ext, high) : math.min(op_ext, low))
     if imp_trail and op_imp and not na(op_r) and (largo ? op_ext - entp : entp - op_ext) >= imp_tr_ini * op_r
