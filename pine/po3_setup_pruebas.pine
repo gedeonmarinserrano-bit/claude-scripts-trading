@@ -151,6 +151,9 @@ col_v      = input.color(#E4002B, "Venta", group=g_v)
 ver_lineas = input.bool(true, "Dibujar entrada, SL y TP de cada señal", group=g_v)
 ver_imp_no = input.string("No", "Explicar por qué no entra un impulso", options=["Solo impulsos válidos", "Todos los movimientos bruscos", "No"], group=g_v, tooltip="Etiqueta gris con los motivos cuando no entra un impulso. Solo impulsos válidos: el movimiento cumple todo lo del impulso (recorrido, cierre, volumen y rotura) y lo frena algún filtro (horario, bias, operación abierta, franja…). Todos los movimientos bruscos: también los que no llegan a ser impulso (salen muchas etiquetas). Solo es visual.")
 sep_etq    = input.float(2.0, "Separación de la etiqueta respecto a las velas (× ATR)", minval=0.5, step=0.5, group=g_v)
+ver_nyo    = input.bool(true, "Marcar el precio de apertura de NY", group=g_v, inline="nyo", tooltip="Línea con el precio de apertura de la vela de la hora indicada (hora de Nueva York; 09:30 NY = 15:30 Madrid), con su valor, alargada hasta el cierre de la sesión de NY (16:00 NY). Solo es visual: no cambia ninguna operación.")
+nyo_h      = input.int(9, "a las", minval=0, maxval=23, group=g_v, inline="nyo")
+nyo_m      = input.int(30, ":", minval=0, maxval=59, group=g_v, inline="nyo")
 
 g_ct       = "Automatización CrossTrade (Tradovate)"
 ct_instr   = input.string("MNQ1!", "Instrumento", group=g_ct, tooltip="Cada orden que ejecuta la estrategia lleva un mensaje para CrossTrade. En la alerta: condición 'Solo ejecuciones de órdenes', webhook de CrossTrade y en el mensaje tres líneas: key=TU_CLAVE; account=TU_CUENTA; {{strategy.order.alert_message}}. La clave y la cuenta van solo en la alerta, no aquí.")
@@ -1168,6 +1171,20 @@ if cerrar_ses and fin_ny
     orden_bar := na
     if strategy.position_size != 0
         strategy.close_all(comment="Cierre fin sesión NY", immediately=true, alert_message=ct_cerrar)
+
+// ─────────────────────────────
+// PRECIO DE APERTURA DE NY (solo visual)
+// ─────────────────────────────
+var line  nyo_ln = na
+var label nyo_lb = na
+nyo_min = nyo_h * 60 + nyo_m
+nyo_ini = ver_nyo and timeframe.isintraday and min_ny <= nyo_min and min_ny + timeframe.in_seconds() / 60 > nyo_min
+if nyo_ini and not nyo_ini[1]
+    nyo_ln := line.new(bar_index, open, bar_index + 1, open, color=color.new(color.orange, 0), style=line.style_dashed, width=1)
+    nyo_lb := label.new(bar_index + 1, open, "Apertura NY " + str.tostring(open, format.mintick), style=label.style_label_left, color=color.new(color.orange, 85), textcolor=color.orange, size=size.small)
+else if not na(nyo_ln) and min_ny > nyo_min and min_ny < 960
+    line.set_x2(nyo_ln, bar_index + 1)
+    label.set_x(nyo_lb, bar_index + 1)
 
 // ─────────────────────────────
 // Fin del script (si al pegar falta esta línea, el código no se ha copiado entero)
