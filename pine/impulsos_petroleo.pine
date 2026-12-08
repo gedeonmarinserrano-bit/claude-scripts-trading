@@ -1,0 +1,269 @@
+// Impulsos (petróleo): módulo de entrada por impulso de "Po3 Setup NY", como estrategia independiente
+// para empezar otro proyecto (por ejemplo, Micro Crude Oil MCL en M5).
+//
+// Impulso: una o pocas velas del mismo color que recorren mucho más que el ATR, la última cierra cerca de
+// su extremo, con volumen alto y rompiendo el alto/bajo de las últimas velas. Se entra a favor con una
+// orden límite en un retroceso del impulso (o a mercado), SL al otro lado del impulso y TP a un número
+// fijo de R. Break even con unos ticks de beneficio, pérdida máxima diaria, límite de SL de impulso por
+// día, horarios propios y cierre de todo a la hora elegida.
+//
+// OJO: los valores por defecto vienen de lo que funcionó en el Nasdaq (MNQ). En el petróleo hay que volver
+// a probar sobre todo los horarios, el recorrido mínimo (× ATR), el volumen y el TP (R).
+//
+// Automatización con CrossTrade (Tradovate): alerta con condición "Solo ejecuciones de órdenes", webhook de
+// CrossTrade y en el mensaje tres líneas: key=TU_CLAVE; account=TU_CUENTA; {{strategy.order.alert_message}}
+// La clave y la cuenta van solo en la alerta, nunca en el código.
+
+//@version=6
+strategy("Impulsos (petróleo)", shorttitle="Impulsos", overlay=true, initial_capital=10000, default_qty_type=strategy.fixed, default_qty_value=1, commission_type=strategy.commission.cash_per_contract, commission_value=0.5, slippage=1, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false, max_labels_count=500, max_lines_count=500)
+
+// ─────────────────────────────
+// AJUSTES
+// ─────────────────────────────
+g_imp      = "Impulso"
+dir_op     = input.string("Compras y ventas", "Operar", options=["Compras y ventas", "Solo compras", "Solo ventas"], group=g_imp)
+imp_n      = input.int(2, "Velas que forman el impulso (como máximo)", minval=1, maxval=4, group=g_imp)
+imp_atr    = input.float(1.5, "Recorrido mínimo del impulso (× ATR)", minval=0.5, step=0.25, group=g_imp)
+imp_cierre = input.float(0.3, "La última vela cierra en su … final (0,3 = en el 30 % más cercano al extremo)", minval=0.1, maxval=0.5, step=0.05, group=g_imp)
+imp_vol    = input.float(1.2, "Volumen mínimo (× la media de 20 velas, 0 = no mirar)", minval=0, step=0.1, group=g_imp)
+imp_rot    = input.int(12, "Tiene que romper el alto/bajo de las últimas … velas (0 = no)", minval=0, maxval=200, group=g_imp)
+imp_modo   = input.string("Retroceso", "Entrada", options=["Retroceso", "A mercado"], group=g_imp, inline="impent", tooltip="Retroceso: orden límite en el % del impulso, medido desde su cierre. Si no se llena en las velas de 'Velas para que el precio vuelva a la entrada', se cancela. A mercado: al cierre de la vela del impulso.")
+imp_ret    = input.float(30, "%", minval=5, maxval=80, step=5, group=g_imp, inline="impent")
+vence_lim  = input.int(5, "Velas para que el precio vuelva a la entrada (si no, se cancela)", minval=1, maxval=30, group=g_imp)
+sl_buf     = input.float(0.1, "Margen del SL más allá del inicio del impulso (× ATR)", minval=0, step=0.05, group=g_imp)
+imp_tp     = input.float(5.75, "TP (R)", minval=0.5, step=0.25, group=g_imp)
+imp_bias   = input.bool(false, "Solo a favor del bias de H1", group=g_imp)
+imp_fuerte = input.float(3, "Sin filtro de bias si el impulso recorre al menos … × ATR (0 = no)", minval=0, step=0.25, group=g_imp)
+
+g_h        = "Horarios"
+imp_h_on   = input.bool(true, "Solo en estos horarios (hora de Madrid)", group=g_h, tooltip="Los valores por defecto son los del Nasdaq. En el petróleo hay que buscar sus propias horas (por ejemplo, la apertura de NYMEX a las 09:00 NY = 15:00 Madrid y el informe de inventarios de los miércoles).")
+imp_h1     = input.session("0200-0800", "Horario 1", group=g_h, inline="imph")
+imp_h2     = input.session("1400-1700", "Horario 2", group=g_h, inline="imph")
+cierre_on  = input.bool(true, "Cerrar todo y no abrir más a partir de (hora de Nueva York)", group=g_h, inline="cie")
+cierre_h   = input.int(16, "", minval=0, maxval=23, group=g_h, inline="cie")
+cierre_m   = input.int(0, ":", minval=0, maxval=59, group=g_h, inline="cie")
+
+g_rg       = "Gestión del riesgo"
+max_dia    = input.int(10, "Máx. operaciones por día", minval=1, maxval=30, group=g_rg)
+imp_max_sl = input.int(3, "Sin más impulsos ese día tras … SL (0 = sin límite)", minval=0, maxval=10, group=g_rg)
+max_sl_atr = input.float(0, "SL máximo (× ATR, 0 = sin límite)", minval=0, step=0.25, group=g_rg)
+max_sl_pts = input.float(0, "SL máximo en puntos (0 = sin límite)", minval=0, step=0.01, group=g_rg)
+be_r       = input.float(1.0, "Mover el SL a break even al ir ganando … R (0 = no)", minval=0, step=0.25, group=g_rg)
+be_ticks   = input.int(20, "Break even con beneficio (ticks por encima de la entrada, 0 = en la entrada)", minval=0, maxval=200, group=g_rg)
+max_perd_dia = input.float(400, "Pérdida máxima por día ($, 0 = sin límite)", minval=0, step=25, group=g_rg, tooltip="No se abre una operación si su SL, con comisiones y deslizamiento, haría pasar la pérdida del día de este límite. Si aun así se llega al límite, se cierra todo y no se opera más ese día.")
+fondeo     = input.bool(false, "Evaluación de fondeo: ganancia máxima por día", group=g_rg, inline="fondeo", tooltip="El TP se acerca para que la ganancia del día (operaciones cerradas, con comisiones) no pase de esta cifra. Cuando faltan menos de 25 $ para el tope, no se abren más operaciones ese día.")
+max_gan_dia = input.float(425, "$", minval=50, step=25, group=g_rg, inline="fondeo")
+
+g_ct       = "Automatización CrossTrade (Tradovate)"
+ct_instr   = input.string("MCL1!", "Instrumento", group=g_ct, tooltip="Comprueba en CrossTrade el nombre exacto del contrato de petróleo (por ejemplo el micro MCL o el CL grande).")
+ct_qty     = input.int(1, "Contratos", minval=1, maxval=50, group=g_ct)
+ct_cierre  = input.string("flatten", "Comando para cerrar la posición", group=g_ct)
+ct_sync    = input.int(2, "Margen de sincronización con Tradovate (ticks)", minval=0, maxval=20, group=g_ct, tooltip="La estrategia sale en TradingView unos ticks antes que las órdenes de SL y TP de Tradovate, para que sea TradingView quien cierre primero y no se quede con una operación abierta que en Tradovate ya está cerrada.")
+ct_reset   = input.bool(false, "Cerrar ya en TradingView la operación que siga abierta", group=g_ct, tooltip="Si TradingView se queda con una operación abierta que en Tradovate ya está cerrada: marca la casilla y vuelve a crear la alerta. Desmárcala cuando se haya cerrado.")
+
+g_v        = "Visual"
+ver_lineas = input.bool(true, "Dibujar entrada, SL y TP de cada señal", group=g_v)
+col_c      = input.color(#00A651, "Compra", group=g_v, inline="col")
+col_v      = input.color(#E4002B, "Venta", group=g_v, inline="col")
+
+// ─────────────────────────────
+// DATOS BASE
+// ─────────────────────────────
+tz        = "America/New_York"
+atr       = ta.atr(14)
+operable  = timeframe.isintraday and timeframe.in_seconds() <= 900   // M1 a M15
+cerrada   = barstate.isconfirmed
+nuevo_dia = timeframe.change("D")
+
+// Mensajes para CrossTrade (la clave y la cuenta las pone la alerta)
+ct_px(float x) => str.tostring(math.round_to_mintick(x), format.mintick)
+ct_entrada(bool largo, float sl, float tp) =>
+    "command=place;instrument=" + ct_instr + ";action=" + (largo ? "buy" : "sell") + ";qty=" + str.tostring(ct_qty) + ";order_type=market;tif=day;destination=tradovate;flatten_first=true;stop_loss=" + ct_px(sl) + ";take_profit=" + ct_px(tp) + ";"
+ct_cerrar = "command=" + ct_cierre + ";instrument=" + ct_instr + ";destination=tradovate;"
+
+// Hora de cierre: la última vela que termina a esa hora (NY) o después
+min_ny     = hour(time, tz) * 60 + minute(time, tz)
+min_ny_fin = hour(time_close, tz) * 60 + minute(time_close, tz)
+min_cierre = cierre_h * 60 + cierre_m
+fin_ses    = cierre_on and min_ny < min_cierre and (min_ny_fin >= min_cierre or min_ny_fin < min_ny)
+tras_cierre = cierre_on and min_ny >= min_cierre and min_ny < min_cierre + 120
+
+// Pérdida máxima del día
+strategy.risk.max_intraday_loss(max_perd_dia > 0 ? max_perd_dia : 1e12, strategy.cash, "Pérdida máxima del día")
+var float neto_ini_dia = 0.0
+if nuevo_dia
+    neto_ini_dia := strategy.netprofit
+cts = strategy.default_entry_qty(close)
+res_hoy = strategy.netprofit - neto_ini_dia + strategy.openprofit
+coste_sl(float riesgo) =>
+    riesgo * syminfo.pointvalue * cts + 2 * 0.5 * cts + 2 * syminfo.mintick * syminfo.pointvalue * cts
+cabe_riesgo(float riesgo) =>
+    max_perd_dia == 0 or -math.min(res_hoy, 0) + coste_sl(riesgo) <= max_perd_dia
+// Evaluación de fondeo
+gan_libre = max_gan_dia - (strategy.netprofit - neto_ini_dia) - 2 * 0.5 * cts - 2 * syminfo.mintick * syminfo.pointvalue * cts
+tope_dia  = fondeo and gan_libre < 25
+tope_tp(bool largo, float ent, float tp) =>
+    float r = tp
+    if fondeo
+        dist = math.floor(gan_libre / (syminfo.pointvalue * cts) / syminfo.mintick) * syminfo.mintick
+        r := largo ? math.min(tp, ent + dist) : math.max(tp, ent - dist)
+    r
+
+// Bias de H1: dirección de la última ruptura de estructura, con su vela ya cerrada (no repinta)
+bias_htf() =>
+    var int t = 0
+    var float uh = na
+    var float ul = na
+    ph = ta.pivothigh(high, 3, 3)
+    pl = ta.pivotlow(low, 3, 3)
+    if not na(ph)
+        uh := ph
+    if not na(pl)
+        ul := pl
+    if not na(uh) and close > uh
+        t := 1
+        uh := na
+    else if not na(ul) and close < ul
+        t := -1
+        ul := na
+    t[1]
+b1 = request.security(syminfo.tickerid, "60", bias_htf(), lookahead=barmerge.lookahead_on)
+bias_c = b1 == 1
+bias_v = b1 == -1
+
+// ─────────────────────────────
+// DETECCIÓN DEL IMPULSO
+// ─────────────────────────────
+imp_atr_ref = atr[imp_n]
+imp_vol_ref = ta.sma(volume, 20)[imp_n]
+vol_rel     = volume / ta.sma(volume, 20)[1]
+vol_txt     = " · V" + str.tostring(vol_rel, "0.0")
+imp_rot_h   = ta.highest(high, math.max(imp_rot, 1))[imp_n]
+imp_rot_l   = ta.lowest(low, math.max(imp_rot, 1))[imp_n]
+// Busca, de 1 a imp_n velas hacia atrás, un tramo de velas del mismo color que recorra lo suficiente.
+// Devuelve si hay impulso y el extremo donde empezó (el bajo en compras, el alto en ventas).
+imp_detect(bool compra) =>
+    bool ok = false
+    float ext = na
+    bool mismo = true
+    float e = compra ? low : high
+    float vsum = 0.0
+    for k = 1 to imp_n
+        j = k - 1
+        mismo := mismo and (compra ? close[j] > open[j] : close[j] < open[j])
+        e := compra ? math.min(e, low[j]) : math.max(e, high[j])
+        vsum += volume[j]
+        rec = compra ? close - e : e - close
+        vol_ok = imp_vol == 0 or vsum / k >= imp_vol * imp_vol_ref
+        if not ok and mismo and rec >= imp_atr * imp_atr_ref and vol_ok
+            ok := true
+            ext := e
+    rango_v = high - low
+    cierre_ok = rango_v > 0 and (compra ? high - close <= imp_cierre * rango_v : close - low <= imp_cierre * rango_v)
+    rot_ok = imp_rot == 0 or (compra ? close > imp_rot_h : close < imp_rot_l)
+    [ok and cierre_ok and rot_ok, ext]
+[imp_c, imp_ext_c] = imp_detect(true)
+[imp_v, imp_ext_v] = imp_detect(false)
+imp_fuerte_c = imp_fuerte > 0 and imp_c and close - imp_ext_c >= imp_fuerte * imp_atr_ref
+imp_fuerte_v = imp_fuerte > 0 and imp_v and imp_ext_v - close >= imp_fuerte * imp_atr_ref
+
+// ─────────────────────────────
+// CONTROL DEL DÍA
+// ─────────────────────────────
+var int ops_hoy = 0
+var int sl_hoy = 0
+var int n_cerr = 0
+if nuevo_dia
+    ops_hoy := 0
+    sl_hoy := 0
+if strategy.closedtrades > n_cerr
+    for i = n_cerr to strategy.closedtrades - 1
+        if strategy.closedtrades.exit_comment(i) == "SL"
+            sl_hoy += 1
+    n_cerr := strategy.closedtrades
+
+imp_hora_ok = not imp_h_on or not na(time(timeframe.period, imp_h1, "Europe/Madrid")) or not na(time(timeframe.period, imp_h2, "Europe/Madrid"))
+imp_dia_ok  = imp_max_sl == 0 or sl_hoy < imp_max_sl
+puede = operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and imp_hora_ok and imp_dia_ok and not fin_ses and not tras_cierre and not tope_dia
+senal_c = puede and dir_op != "Solo ventas" and imp_c and (not imp_bias or bias_c or imp_fuerte_c)
+senal_v = puede and dir_op != "Solo compras" and imp_v and (not imp_bias or bias_v or imp_fuerte_v) and not senal_c
+
+// ─────────────────────────────
+// ÓRDENES
+// ─────────────────────────────
+var float op_tp = na
+var float op_r  = na
+var bool  op_be = false
+var int   orden_bar = na
+var label ult_lbl = na
+var int   ult_ct = 0
+
+dibujar(bool compra, float ent, float sl, float tp, string txt) =>
+    col = compra ? col_c : col_v
+    y = compra ? low - 2 * atr : high + 2 * atr
+    lbl = label.new(bar_index, y, txt, style=compra ? label.style_label_up : label.style_label_down, color=col, textcolor=color.white, size=size.small)
+    if ver_lineas
+        line.new(bar_index, ent, bar_index + 20, ent, color=color.new(#1565C0, 0), width=2)
+        line.new(bar_index, sl, bar_index + 20, sl, color=color.new(col_v, 0), style=line.style_dashed)
+        line.new(bar_index, tp, bar_index + 20, tp, color=color.new(col_c, 0), style=line.style_dashed)
+    lbl
+
+if senal_c or senal_v
+    compra = senal_c
+    a_merc = imp_modo == "A mercado"
+    ext = compra ? imp_ext_c : imp_ext_v
+    ent = a_merc ? close : math.round_to_mintick(compra ? close - imp_ret / 100 * (close - ext) : close + imp_ret / 100 * (ext - close))
+    sl = math.round_to_mintick(compra ? ext - sl_buf * atr : ext + sl_buf * atr)
+    riesgo = compra ? ent - sl : sl - ent
+    if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
+        tp = tope_tp(compra, ent, compra ? ent + imp_tp * riesgo : ent - imp_tp * riesgo)
+        rr = math.abs(tp - ent) / riesgo
+        sync = ct_sync * syminfo.mintick
+        if compra
+            strategy.entry("Compra", strategy.long, limit=a_merc ? na : ent, comment="Impulso" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+            strategy.exit("Salida compra", "Compra", stop=sl + sync, limit=tp - sync, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        else
+            strategy.entry("Venta", strategy.short, limit=a_merc ? na : ent, comment="Impulso" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+            strategy.exit("Salida venta", "Venta", stop=sl - sync, limit=tp + sync, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        orden_bar := bar_index
+        ops_hoy += 1
+        ult_lbl := dibujar(compra, ent, sl, tp, (compra ? "▲ IMPULSO" : "▼ IMPULSO") + "\nTP " + str.tostring(rr, "#.#") + "R")
+        ult_ct := strategy.closedtrades
+
+// Cierre manual en TradingView de una operación desincronizada (la que ya estaba abierta al cargar)
+var int t_carga = timenow
+if ct_reset and strategy.position_size != 0 and strategy.opentrades.entry_time(0) < t_carga and (barstate.islast or barstate.isrealtime)
+    strategy.close_all(comment="Cierre manual", immediately=true, alert_message=ct_cerrar)
+
+// Break even: al ir ganando be_r veces el riesgo, el SL pasa a la entrada + be_ticks
+if strategy.position_size != 0 and cerrada
+    largo = strategy.position_size > 0
+    entp  = strategy.position_avg_price
+    if be_r > 0 and not op_be and not na(op_r) and (largo ? high - entp >= be_r * op_r : entp - low >= be_r * op_r)
+        op_be := true
+        be_px = largo ? entp + be_ticks * syminfo.mintick : entp - be_ticks * syminfo.mintick
+        strategy.exit(largo ? "Salida compra" : "Salida venta", largo ? "Compra" : "Venta", stop=be_px, limit=largo ? op_tp - ct_sync * syminfo.mintick : op_tp + ct_sync * syminfo.mintick, comment_loss="BE", comment_profit="TP", alert_message=ct_cerrar)
+
+// Orden límite que no se llena a tiempo: se cancela
+if strategy.position_size == 0 and not na(orden_bar) and bar_index - orden_bar > vence_lim
+    strategy.cancel("Compra")
+    strategy.cancel("Venta")
+    if not na(ult_lbl) and strategy.closedtrades == ult_ct
+        label.set_text(ult_lbl, label.get_text(ult_lbl) + "\n✕ no entró")
+        label.set_color(ult_lbl, color.gray)
+    ult_lbl := na
+    orden_bar := na
+
+// Hora de cierre: se cierra lo abierto y se cancela lo pendiente
+if fin_ses
+    strategy.cancel("Compra")
+    strategy.cancel("Venta")
+    orden_bar := na
+    if strategy.position_size != 0
+        strategy.close_all(comment="Cierre de sesión", immediately=true, alert_message=ct_cerrar)
+
+// ─────────────────────────────
+// Fin del script (si al pegar falta esta línea, el código no se ha copiado entero)
