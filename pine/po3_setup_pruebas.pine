@@ -71,12 +71,8 @@ min_fin_ny = input.int(30, "No abrir operaciones en los últimos … minutos de 
 parar_sl   = input.bool(true, "Dejar de operar hasta el día siguiente tras varios SL seguidos", group=g_rg, inline="psl")
 n_sl_seg   = input.int(3, "SL seguidos", minval=1, maxval=10, group=g_rg, inline="psl", tooltip="Cuenta solo las operaciones que terminan en su SL. Una operación ganadora o cerrada en break even corta la racha. Al empezar el día (18:00 NY) la cuenta vuelve a cero.")
 fondeo     = input.bool(false, "Evaluación de fondeo: ganancia máxima por día", group=g_rg, inline="fondeo")
-max_gan_fd = input.float(425, "$", minval=50, step=25, group=g_rg, inline="fondeo", tooltip="Para las reglas de consistencia de las cuentas de fondeo. El TP de cada operación se acerca lo necesario para que, si se cumple, la ganancia del día (operaciones cerradas, con comisiones) no pase de esta cifra. Cuando a la ganancia del día le quedan menos de 25 $ para el tope, no se abren más operaciones hasta el día siguiente. Las pérdidas no cambian.")
+max_gan_dia = input.float(425, "$", minval=50, step=25, group=g_rg, inline="fondeo", tooltip="Para las reglas de consistencia de las cuentas de fondeo. El TP de cada operación se acerca lo necesario para que, si se cumple, la ganancia del día (operaciones cerradas, con comisiones) no pase de esta cifra. Cuando a la ganancia del día le quedan menos de 25 $ para el tope, no se abren más operaciones hasta el día siguiente. Las pérdidas no cambian.")
 max_perd_dia = input.float(400, "Pérdida máxima por día ($, 0 = sin límite)", minval=0, step=25, group=g_rg, tooltip="Cuenta lo perdido hoy (operaciones cerradas y la abierta). No se abre una operación si su SL, con comisiones y deslizamiento, haría pasar la pérdida del día de este límite. Si aun así se llega al límite (hueco de precio), se cierra todo y no se opera más ese día.")
-
-g_tg       = "Tope de ganancia diaria"
-tope_on    = input.bool(true, "Activar ganancia máxima por día", group=g_tg, inline="tope")
-tope_gan   = input.float(1025, "$", minval=50, step=25, group=g_tg, inline="tope", tooltip="Toma de beneficios del día. El TP de cada operación se acerca lo necesario para que, si se cumple, la ganancia del día (operaciones cerradas, con comisiones) no pase de esta cifra. Cuando a la ganancia del día le quedan menos de 25 $ para el tope, no se abren más operaciones hasta el día siguiente. Las pérdidas no cambian. En el backtest del 19/10 al 10/12 con 1.025 $ ganó unos 1.040 $ más que sin tope. Si también está activada la 'Evaluación de fondeo', manda la cifra más baja.")
 
 g_f        = "Filtros (suman un punto si se cumplen todos los activados)"
 usar_h4    = input.bool(true, "H4 no puede ir en contra", group=g_f)
@@ -144,7 +140,6 @@ imp_tr_ini = input.float(3, "R", minval=0.5, step=0.25, group=g_imp, inline="imp
 imp_tr_dis = input.float(1.5, "a … R del máximo", minval=0.25, step=0.25, group=g_imp, inline="imptr")
 imp_sl_ap  = input.bool(true, "Los SL de impulso van aparte de los 'SL seguidos'", group=g_imp, tooltip="Marcado: un SL de impulso no cuenta para la regla 'Dejar de operar tras varios SL seguidos' (ni suma ni corta la racha) y los impulsos no se paran por esa regla; los impulsos tienen su propio límite (el de abajo). La pérdida máxima del día sigue siendo común para todo. Desmarcado: todos los SL cuentan juntos, como antes.")
 imp_max_sl = input.int(3, "Sin más impulsos ese día tras … SL de impulso (0 = sin límite)", minval=0, maxval=10, group=g_imp)
-prio_imp   = input.bool(false, "Prioridad a los impulsos sobre el setup y el FVG respetado", group=g_imp, tooltip="Si en la misma vela salta un impulso y un setup o un FVG, se entra en el impulso. Si hay abierta una operación de setup o de FVG (o su orden límite esperando), se cierra ('Cede al impulso') y se entra en el impulso. Una operación de impulso nunca se cierra por otra señal.")
 
 g_smt      = "SMT (punto extra)"
 usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
@@ -210,16 +205,13 @@ coste_sl(float riesgo) =>
     riesgo * syminfo.pointvalue * cts + 2 * 0.5 * cts + 2 * syminfo.mintick * syminfo.pointvalue * cts
 cabe_riesgo(float riesgo) =>
     max_perd_dia == 0 or -math.min(res_hoy, 0) + coste_sl(riesgo) <= max_perd_dia
-// Ganancia máxima del día: la de la evaluación de fondeo y/o la del tope de ganancia diaria (la más baja)
-lim_on = fondeo or tope_on
-max_gan_dia = fondeo and tope_on ? math.min(max_gan_fd, tope_gan) : fondeo ? max_gan_fd : tope_gan
-// Lo que aún se puede ganar hoy (con comisión y deslizamiento de la operación)
+// Evaluación de fondeo: lo que aún se puede ganar hoy (con comisión y deslizamiento de la operación)
 gan_libre = max_gan_dia - (strategy.netprofit - neto_ini_dia) - 2 * 0.5 * cts - 2 * syminfo.mintick * syminfo.pointvalue * cts
-tope_dia  = lim_on and gan_libre < 25
+tope_dia  = fondeo and gan_libre < 25
 // TP acercado para que la operación, si llega al TP, no haga pasar la ganancia del día del tope
 tope_tp(bool largo, float ent, float tp) =>
     float r = tp
-    if lim_on
+    if fondeo
         dist = math.floor(gan_libre / (syminfo.pointvalue * cts) / syminfo.mintick) * syminfo.mintick
         r := largo ? math.min(tp, ent + dist) : math.max(tp, ent - dist)
     r
@@ -845,28 +837,22 @@ imp_fuerte_v = imp_fuerte > 0 and imp_v and imp_ext_v - close >= imp_fuerte * im
 puede_b = operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not parado_sl and not en_bloq and not tope_dia
 // Orden del setup esperando a llenarse: con prioridad, no se pisa con una entrada por FVG
 setup_pend = prio_setup and op_setup and strategy.position_size == 0 and not na(orden_bar)
+puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // Impulsos: con los SL aparte, no les para la regla de SL seguidos (sí su propio límite de SL de impulso)
-var bool  op_imp = false  // la operación en curso es un impulso
-// Operación u orden en curso que es un impulso: con prioridad a los impulsos, solo esa bloquea otro impulso
-imp_en_curso = op_imp and (strategy.position_size != 0 or not na(orden_bar))
-puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and ops_hoy < max_dia and not en_rango_ind and (prio_imp ? not imp_en_curso : strategy.position_size == 0 and not setup_pend)
-imp_hora_ok = not imp_h_on or not na(time(timeframe.period, imp_h1, "Europe/Madrid")) or not na(time(timeframe.period, imp_h2, "Europe/Madrid"))
-imp_dia_ok  = imp_max_sl == 0 or imp_sl_hoy < imp_max_sl
-imp_ok_c = usar_imp and puede_i and dir_op != "Solo ventas" and en_horario and imp_c and (not imp_bias or bias_c or imp_fuerte_c) and (not imp_estr or tend_sw == 1) and imp_hora_ok and imp_dia_ok
-imp_ok_v = usar_imp and puede_i and dir_op != "Solo compras" and en_horario and imp_v and (not imp_bias or bias_v or imp_fuerte_v) and (not imp_estr or tend_sw == -1) and imp_hora_ok and imp_dia_ok
-imp_gana = prio_imp and (imp_ok_c or imp_ok_v)
-puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind and not (prio_imp and imp_en_curso)
+puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // El setup: con prioridad tiene su cupo y puede entrar aunque haya una operación de FVG abierta
-puede_s = (prio_setup ? puede_b and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind) and not (prio_imp and imp_en_curso)
-senal_c = puede_s and not imp_gana and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
-senal_v = puede_s and not imp_gana and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
+puede_s = (prio_setup ? puede_b and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind)
+senal_c = puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
+senal_v = puede_s and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
 fr_hora_ok = not fr_h_on or not na(time(timeframe.period, fr_h, "Europe/Madrid"))
-senal_fc = usar_fr and puede and not imp_gana and fr_hora_ok and not senal_c and not senal_v and dir_op != "Solo ventas" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fc_ok and (not fr_bias or bias_c) and (not fr_estr or tend_sw == 1)
-senal_fv = usar_fr and puede and not imp_gana and fr_hora_ok and not senal_c and not senal_v and not senal_fc and dir_op != "Solo compras" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fv_ok and (not fr_bias or bias_v) and (not fr_estr or tend_sw == -1)
+senal_fc = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and dir_op != "Solo ventas" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fc_ok and (not fr_bias or bias_c) and (not fr_estr or tend_sw == 1)
+senal_fv = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and not senal_fc and dir_op != "Solo compras" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fv_ok and (not fr_bias or bias_v) and (not fr_estr or tend_sw == -1)
 // Impulso: solo si en esa vela no hay setup ni FVG respetado, en su horario, a favor de la estructura y
 // sin haber llegado a los SL de impulso del día
-senal_ic = imp_ok_c and not senal_c and not senal_v and not senal_fc and not senal_fv
-senal_iv = imp_ok_v and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic
+imp_hora_ok = not imp_h_on or not na(time(timeframe.period, imp_h1, "Europe/Madrid")) or not na(time(timeframe.period, imp_h2, "Europe/Madrid"))
+imp_dia_ok  = imp_max_sl == 0 or imp_sl_hoy < imp_max_sl
+senal_ic = usar_imp and puede_i and not senal_c and not senal_v and not senal_fc and not senal_fv and dir_op != "Solo ventas" and en_horario and imp_c and (not imp_bias or bias_c or imp_fuerte_c) and (not imp_estr or tend_sw == 1) and imp_hora_ok and imp_dia_ok
+senal_iv = usar_imp and puede_i and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and dir_op != "Solo compras" and en_horario and imp_v and (not imp_bias or bias_v or imp_fuerte_v) and (not imp_estr or tend_sw == -1) and imp_hora_ok and imp_dia_ok
 // Por qué no entra un impulso (solo visual)
 imp_motivos(bool compra) =>
     string r = ""
@@ -895,7 +881,7 @@ imp_motivos(bool compra) =>
     if parado_sl and not imp_sl_ap
         r += ", SL seguidos"
     if tope_dia
-        r += ", tope de ganancia del día"
+        r += ", tope fondeo"
     if dentro_rango or en_rango_ind
         r += ", rango"
     if (cerrar_ses and fin_ny) or ult_ny
@@ -950,6 +936,7 @@ var float op_tp = na
 var float op_r  = na
 var bool  op_be = false
 var float op_ber = na   // break even de la operación en curso (setup o FVG)
+var bool  op_imp = false  // la operación en curso es un impulso
 var float op_stop = na    // SL actual de la operación
 var float op_ext = na     // máximo (compras) o mínimo (ventas) alcanzado desde la entrada
 // Etiqueta de la última señal y operaciones cerradas en ese momento: si su orden se cancela sin llenarse,
@@ -1081,15 +1068,6 @@ if senal_fv
         ult_ct := strategy.closedtrades
         alert("▼ FVG respetado, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
 
-// Prioridad a los impulsos: se cierra la operación de setup/FVG abierta y se quita su orden límite pendiente
-ceder_al_impulso(string otra) =>
-    if strategy.position_size != 0
-        strategy.close_all(comment="Cede al impulso", immediately=true, alert_message=ct_cerrar)
-    else if not na(orden_bar) and not na(ult_lbl) and strategy.opentrades == 0 and strategy.closedtrades == ult_ct
-        label.set_text(ult_lbl, label.get_text(ult_lbl) + "\n✕ cede al impulso")
-        label.set_color(ult_lbl, color.gray)
-    strategy.cancel(otra)
-
 // Entrada por impulso: a favor del movimiento brusco, en un retroceso (orden límite) o a mercado; SL al otro
 // lado del impulso y TP a imp_tp R
 if senal_ic
@@ -1100,8 +1078,6 @@ if senal_ic
     if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
         tp = tope_tp(true, ent, ent + imp_tp * riesgo)
         rr = (tp - ent) / riesgo
-        if prio_imp
-            ceder_al_impulso("Venta")
         strategy.entry("Compra", strategy.long, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(true, sl, tp))
         strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
@@ -1125,8 +1101,6 @@ if senal_iv
     if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
         tp = tope_tp(false, ent, ent - imp_tp * riesgo)
         rr = (ent - tp) / riesgo
-        if prio_imp
-            ceder_al_impulso("Compra")
         strategy.entry("Venta", strategy.short, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(false, sl, tp))
         strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp

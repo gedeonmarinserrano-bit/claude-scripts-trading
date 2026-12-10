@@ -71,12 +71,8 @@ min_fin_ny = input.int(30, "No abrir operaciones en los últimos … minutos de 
 parar_sl   = input.bool(true, "Dejar de operar hasta el día siguiente tras varios SL seguidos", group=g_rg, inline="psl")
 n_sl_seg   = input.int(3, "SL seguidos", minval=1, maxval=10, group=g_rg, inline="psl", tooltip="Cuenta solo las operaciones que terminan en su SL. Una operación ganadora o cerrada en break even corta la racha. Al empezar el día (18:00 NY) la cuenta vuelve a cero.")
 fondeo     = input.bool(false, "Evaluación de fondeo: ganancia máxima por día", group=g_rg, inline="fondeo")
-max_gan_fd = input.float(425, "$", minval=50, step=25, group=g_rg, inline="fondeo", tooltip="Para las reglas de consistencia de las cuentas de fondeo. El TP de cada operación se acerca lo necesario para que, si se cumple, la ganancia del día (operaciones cerradas, con comisiones) no pase de esta cifra. Cuando a la ganancia del día le quedan menos de 25 $ para el tope, no se abren más operaciones hasta el día siguiente. Las pérdidas no cambian.")
+max_gan_dia = input.float(425, "$", minval=50, step=25, group=g_rg, inline="fondeo", tooltip="Para las reglas de consistencia de las cuentas de fondeo. El TP de cada operación se acerca lo necesario para que, si se cumple, la ganancia del día (operaciones cerradas, con comisiones) no pase de esta cifra. Cuando a la ganancia del día le quedan menos de 25 $ para el tope, no se abren más operaciones hasta el día siguiente. Las pérdidas no cambian.")
 max_perd_dia = input.float(400, "Pérdida máxima por día ($, 0 = sin límite)", minval=0, step=25, group=g_rg, tooltip="Cuenta lo perdido hoy (operaciones cerradas y la abierta). No se abre una operación si su SL, con comisiones y deslizamiento, haría pasar la pérdida del día de este límite. Si aun así se llega al límite (hueco de precio), se cierra todo y no se opera más ese día.")
-
-g_tg       = "Tope de ganancia diaria"
-tope_on    = input.bool(true, "Activar ganancia máxima por día", group=g_tg, inline="tope")
-tope_gan   = input.float(1025, "$", minval=50, step=25, group=g_tg, inline="tope", tooltip="Toma de beneficios del día. El TP de cada operación se acerca lo necesario para que, si se cumple, la ganancia del día (operaciones cerradas, con comisiones) no pase de esta cifra. Cuando a la ganancia del día le quedan menos de 25 $ para el tope, no se abren más operaciones hasta el día siguiente. Las pérdidas no cambian. En el backtest del 19/10 al 10/12 con 1.025 $ ganó unos 1.040 $ más que sin tope. Si también está activada la 'Evaluación de fondeo', manda la cifra más baja.")
 
 g_f        = "Filtros (suman un punto si se cumplen todos los activados)"
 usar_h4    = input.bool(true, "H4 no puede ir en contra", group=g_f)
@@ -209,16 +205,13 @@ coste_sl(float riesgo) =>
     riesgo * syminfo.pointvalue * cts + 2 * 0.5 * cts + 2 * syminfo.mintick * syminfo.pointvalue * cts
 cabe_riesgo(float riesgo) =>
     max_perd_dia == 0 or -math.min(res_hoy, 0) + coste_sl(riesgo) <= max_perd_dia
-// Ganancia máxima del día: la de la evaluación de fondeo y/o la del tope de ganancia diaria (la más baja)
-lim_on = fondeo or tope_on
-max_gan_dia = fondeo and tope_on ? math.min(max_gan_fd, tope_gan) : fondeo ? max_gan_fd : tope_gan
-// Lo que aún se puede ganar hoy (con comisión y deslizamiento de la operación)
+// Evaluación de fondeo: lo que aún se puede ganar hoy (con comisión y deslizamiento de la operación)
 gan_libre = max_gan_dia - (strategy.netprofit - neto_ini_dia) - 2 * 0.5 * cts - 2 * syminfo.mintick * syminfo.pointvalue * cts
-tope_dia  = lim_on and gan_libre < 25
+tope_dia  = fondeo and gan_libre < 25
 // TP acercado para que la operación, si llega al TP, no haga pasar la ganancia del día del tope
 tope_tp(bool largo, float ent, float tp) =>
     float r = tp
-    if lim_on
+    if fondeo
         dist = math.floor(gan_libre / (syminfo.pointvalue * cts) / syminfo.mintick) * syminfo.mintick
         r := largo ? math.min(tp, ent + dist) : math.max(tp, ent - dist)
     r
@@ -888,7 +881,7 @@ imp_motivos(bool compra) =>
     if parado_sl and not imp_sl_ap
         r += ", SL seguidos"
     if tope_dia
-        r += ", tope de ganancia del día"
+        r += ", tope fondeo"
     if dentro_rango or en_rango_ind
         r += ", rango"
     if (cerrar_ses and fin_ny) or ult_ny
