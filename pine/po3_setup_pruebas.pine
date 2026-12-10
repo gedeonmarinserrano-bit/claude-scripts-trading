@@ -841,6 +841,7 @@ puede_b = operable and cerrada and not dentro_rango and not (cerrar_ses and fin_
 // Orden del setup esperando a llenarse: con prioridad, no se pisa con una entrada por FVG
 setup_pend = prio_setup and op_setup and strategy.position_size == 0 and not na(orden_bar)
 // Impulsos: con los SL aparte, no les para la regla de SL seguidos (sí su propio límite de SL de impulso)
+var bool  op_imp = false  // la operación en curso es un impulso
 // Operación u orden en curso que es un impulso: con prioridad a los impulsos, solo esa bloquea otro impulso
 imp_en_curso = op_imp and (strategy.position_size != 0 or not na(orden_bar))
 puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and ops_hoy < max_dia and not en_rango_ind and (prio_imp ? not imp_en_curso : strategy.position_size == 0 and not setup_pend)
@@ -944,7 +945,6 @@ var float op_tp = na
 var float op_r  = na
 var bool  op_be = false
 var float op_ber = na   // break even de la operación en curso (setup o FVG)
-var bool  op_imp = false  // la operación en curso es un impulso
 var float op_stop = na    // SL actual de la operación
 var float op_ext = na     // máximo (compras) o mínimo (ventas) alcanzado desde la entrada
 // Etiqueta de la última señal y operaciones cerradas en ese momento: si su orden se cancela sin llenarse,
