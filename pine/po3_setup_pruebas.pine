@@ -140,6 +140,7 @@ imp_tr_ini = input.float(3, "R", minval=0.5, step=0.25, group=g_imp, inline="imp
 imp_tr_dis = input.float(1.5, "a … R del máximo", minval=0.25, step=0.25, group=g_imp, inline="imptr")
 imp_sl_ap  = input.bool(true, "Los SL de impulso van aparte de los 'SL seguidos'", group=g_imp, tooltip="Marcado: un SL de impulso no cuenta para la regla 'Dejar de operar tras varios SL seguidos' (ni suma ni corta la racha) y los impulsos no se paran por esa regla; los impulsos tienen su propio límite (el de abajo). La pérdida máxima del día sigue siendo común para todo. Desmarcado: todos los SL cuentan juntos, como antes.")
 imp_max_sl = input.int(3, "Sin más impulsos ese día tras … SL de impulso (0 = sin límite)", minval=0, maxval=10, group=g_imp)
+imp_sin_bloq = input.bool(false, "Los impulsos se saltan las franjas bloqueadas (solo usan su propio horario)", group=g_imp, tooltip="Marcado: las franjas de 'No abrir operaciones de' / 'Tampoco de' (apartado Señal) no afectan a los impulsos; solo cuentan sus horarios 1 y 2 de aquí (hora de Madrid). Tampoco se cancela por la franja bloqueada la orden límite de un impulso que esté esperando. El setup y el FVG siguen respetando el bloqueo.")
 
 g_smt      = "SMT (punto extra)"
 usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
@@ -838,8 +839,9 @@ puede_b = operable and cerrada and not dentro_rango and not (cerrar_ses and fin_
 // Orden del setup esperando a llenarse: con prioridad, no se pisa con una entrada por FVG
 setup_pend = prio_setup and op_setup and strategy.position_size == 0 and not na(orden_bar)
 puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
-// Impulsos: con los SL aparte, no les para la regla de SL seguidos (sí su propio límite de SL de impulso)
-puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
+// Impulsos: con los SL aparte, no les para la regla de SL seguidos (sí su propio límite de SL de impulso);
+// con imp_sin_bloq no les afectan las franjas bloqueadas
+puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not (en_bloq and not imp_sin_bloq) and not tope_dia : imp_sin_bloq ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not parado_sl and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // El setup: con prioridad tiene su cupo y puede entrar aunque haya una operación de FVG abierta
 puede_s = (prio_setup ? puede_b and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind)
 senal_c = puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
@@ -876,7 +878,7 @@ imp_motivos(bool compra) =>
         r += ", operación abierta"
     if ops_hoy >= max_dia
         r += ", cupo diario"
-    if en_bloq
+    if en_bloq and not imp_sin_bloq
         r += ", franja bloqueada"
     if parado_sl and not imp_sl_ap
         r += ", SL seguidos"
@@ -1149,7 +1151,7 @@ if strategy.position_size == 0
 
 // Orden límite que no se llena a tiempo, o pendiente cuando el precio entra en rango o en la franja sin
 // operar: se cancela
-if strategy.position_size == 0 and not na(orden_bar) and (bar_index - orden_bar > vence_lim or ((dentro_rango or en_bloq) and bar_index > orden_bar))
+if strategy.position_size == 0 and not na(orden_bar) and (bar_index - orden_bar > vence_lim or ((dentro_rango or (en_bloq and not (op_imp and imp_sin_bloq))) and bar_index > orden_bar))
     strategy.cancel("Compra")
     strategy.cancel("Venta")
     if not na(ult_lbl) and strategy.opentrades == 0 and strategy.closedtrades == ult_ct
