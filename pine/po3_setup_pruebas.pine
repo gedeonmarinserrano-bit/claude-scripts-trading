@@ -143,10 +143,11 @@ imp_max_sl = input.int(3, "Sin más impulsos ese día tras … SL de impulso (0 
 imp_sin_bloq = input.bool(false, "Los impulsos se saltan las franjas bloqueadas (solo usan su propio horario)", group=g_imp, tooltip="Marcado: las franjas de 'No abrir operaciones de' / 'Tampoco de' (apartado Señal) no afectan a los impulsos; solo cuentan sus horarios 1 y 2 de aquí (hora de Madrid). Tampoco se cancela por la franja bloqueada la orden límite de un impulso que esté esperando. El setup y el FVG siguen respetando el bloqueo.")
 
 g_js       = "Entrada Judas swing (apertura de NY)"
-usar_js    = input.bool(false, "Entrar en el Judas swing de la apertura de NY", group=g_js, tooltip="En su horario, el precio barre el alto o el bajo de Asia o de Londres (sesiones ya cerradas) y se da la vuelta. Se entra a mercado cuando se confirma el giro con un CHoCH o con un iFVG (una vela cierra al otro lado del último FVG en contra, aunque no sea una sola vela con fuerza). SL detrás de la última vela de reversa y TP en el POC del día (o pasándolo los puntos que pongas). Como mucho una entrada de este tipo al día. Tiene su propio horario: no le afectan las franjas bloqueadas ni los rangos.")
+usar_js    = input.bool(false, "Entrar en el Judas swing de la apertura de NY", group=g_js, tooltip="En su horario, el precio barre el alto o el bajo de Asia o de Londres (sesiones ya cerradas) y se da la vuelta. Se entra a mercado cuando se confirma el giro con un CHoCH o con un iFVG (una vela cierra al otro lado del último FVG en contra, aunque no sea una sola vela con fuerza). SL detrás de la última vela de reversa y TP en el POC del día (o pasándolo los puntos que pongas). Como mucho las entradas por día que pongas, cada una con su barrido. Tiene su propio horario: no le afectan las franjas bloqueadas ni los rangos.")
 js_h       = input.session("1530-1630", "Horario (hora de Madrid)", group=g_js)
-js_conf    = input.string("CHoCH o iFVG", "Confirmación del giro", options=["CHoCH o iFVG", "Solo CHoCH", "Solo iFVG"], group=g_js)
+js_conf    = input.string("CHoCH o iFVG", "Confirmación del giro", options=["CHoCH o iFVG", "Solo CHoCH", "Solo iFVG", "Sin confirmación"], group=g_js, tooltip="Sin confirmación: se entra en cuanto una vela cierra otra vez dentro del nivel barrido (por encima del bajo de Asia/Londres en una compra, por debajo del alto en una venta), aunque sea la misma vela del barrido. Sin esperar CHoCH ni iFVG.")
 js_vent    = input.int(12, "Velas máximas entre el barrido y la confirmación", minval=1, maxval=60, group=g_js)
+js_max     = input.int(3, "Judas por día (máximo)", minval=1, maxval=10, group=g_js, tooltip="Tras una entrada Judas hace falta un barrido nuevo del alto o bajo de Asia/Londres para la siguiente.")
 js_sl      = input.string("Última vela de reversa", "SL detrás de", options=["Última vela de reversa", "Extremo del barrido"], group=g_js, tooltip="Última vela de reversa: en una compra, la última vela bajista antes de la entrada (en una venta, la última alcista); el SL va por debajo de su bajo (por encima de su alto) con el margen del SL del setup.")
 js_tp_pts  = input.float(50, "El TP pasa el POC en … puntos (0 = TP justo en el POC)", minval=0, step=5, group=g_js, tooltip="En una compra el TP va este número de puntos por encima del POC; en una venta, por debajo. En el MNQ 1 punto = 2 $ por contrato.")
 js_min_rr  = input.float(1.0, "Riesgo/beneficio mínimo hasta el TP", minval=0.3, step=0.1, group=g_js, tooltip="Si el POC está al otro lado de la entrada o demasiado cerca para este riesgo/beneficio, no se entra.")
@@ -894,17 +895,21 @@ if (ver_poc or usar_js) and timeframe.isintraday
 js_en_h = not na(time(timeframe.period, js_h, "Europe/Madrid"))
 var int   js_c_bar = na    // vela del bajo barrido más profundo (busca compra)
 var float js_c_ext = na
+var float js_c_lvl = na    // nivel barrido (Asia/Londres) para la entrada sin confirmación
 var int   js_v_bar = na    // vela del alto barrido más alto (busca venta)
 var float js_v_ext = na
-var bool  js_hoy = false   // ya hubo entrada Judas hoy
+var float js_v_lvl = na
+var int   js_n_hoy = 0     // entradas Judas hoy
 var float js_fb_top = na   // último FVG bajista sin invertir: su borde de arriba
 var float js_fa_bot = na   // último FVG alcista sin invertir: su borde de abajo
 if nuevo_dia
-    js_hoy := false
+    js_n_hoy := 0
     js_c_bar := na
     js_c_ext := na
+    js_c_lvl := na
     js_v_bar := na
     js_v_ext := na
+    js_v_lvl := na
 if cerrada and high < low[2]
     js_fb_top := low[2]
 if cerrada and low > high[2]
@@ -914,15 +919,17 @@ if js_en_h and cerrada
         if na(js_c_ext) or low < js_c_ext
             js_c_bar := bar_index
             js_c_ext := low
+            js_c_lvl := math.min(not na(asia_lv) and low < asia_lv ? asia_lv : 1e10, not na(lon_lv) and low < lon_lv ? lon_lv : 1e10)
     if (not na(asia_hv) and high > asia_hv) or (not na(lon_hv) and high > lon_hv)
         if na(js_v_ext) or high > js_v_ext
             js_v_bar := bar_index
             js_v_ext := high
+            js_v_lvl := math.max(not na(asia_hv) and high > asia_hv ? asia_hv : -1e10, not na(lon_hv) and high > lon_hv ? lon_hv : -1e10)
 js_ifvg_c = not na(js_fb_top) and close > js_fb_top
 js_ifvg_v = not na(js_fa_bot) and close < js_fa_bot
-js_conf_c = js_conf == "Solo CHoCH" ? choch_alc : js_conf == "Solo iFVG" ? js_ifvg_c : (choch_alc or js_ifvg_c)
-js_conf_v = js_conf == "Solo CHoCH" ? choch_baj : js_conf == "Solo iFVG" ? js_ifvg_v : (choch_baj or js_ifvg_v)
-puede_j = usar_js and js_en_h and not js_hoy and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not setup_pend and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv
+js_conf_c = js_conf == "Sin confirmación" ? not na(js_c_lvl) and close > js_c_lvl : js_conf == "Solo CHoCH" ? choch_alc : js_conf == "Solo iFVG" ? js_ifvg_c : (choch_alc or js_ifvg_c)
+js_conf_v = js_conf == "Sin confirmación" ? not na(js_v_lvl) and close < js_v_lvl : js_conf == "Solo CHoCH" ? choch_baj : js_conf == "Solo iFVG" ? js_ifvg_v : (choch_baj or js_ifvg_v)
+puede_j = usar_js and js_en_h and js_n_hoy < js_max and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not setup_pend and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv
 senal_jc = puede_j and dir_op != "Solo ventas" and not na(js_c_bar) and bar_index - js_c_bar <= js_vent and close > js_c_ext and js_conf_c
 senal_jv = puede_j and dir_op != "Solo compras" and not na(js_v_bar) and bar_index - js_v_bar <= js_vent and close < js_v_ext and js_conf_v and not senal_jc
 // Un FVG que ya se ha cerrado del otro lado deja de valer para el iFVG
@@ -1238,7 +1245,7 @@ if senal_jc
         op_setup := false
         op_imp := false
         op_stop := sl
-        js_hoy := true
+        js_n_hoy += 1
         js_ent_bar := bar_index
         ult_lbl := dibujar(true, ent, sl, tp, "▲ JUDAS SWING\nTP POC" + (js_tp_pts > 0 ? "+" + str.tostring(js_tp_pts) : "") + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1262,11 +1269,21 @@ if senal_jv
         op_setup := false
         op_imp := false
         op_stop := sl
-        js_hoy := true
+        js_n_hoy += 1
         js_ent_bar := bar_index
         ult_lbl := dibujar(false, ent, sl, tp, "▼ JUDAS SWING\nTP POC" + (js_tp_pts > 0 ? "−" + str.tostring(js_tp_pts) : "") + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
         alert("▼ Judas swing, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+
+// Tras una entrada Judas, la siguiente necesita un barrido nuevo
+if js_ent_bar == bar_index and senal_jc
+    js_c_bar := na
+    js_c_ext := na
+    js_c_lvl := na
+if js_ent_bar == bar_index and senal_jv
+    js_v_bar := na
+    js_v_ext := na
+    js_v_lvl := na
 
 // Diagnóstico del Judas (solo visual): primer barrido del día y motivo cuando no se entra
 var bool js_c_marc = false   // ya marcado el primer barrido de bajos de hoy
@@ -1278,8 +1295,8 @@ if nuevo_dia
     js_v_marc := false
 js_motivo(bool compra) =>
     string r = ""
-    if js_hoy and (na(js_ent_bar) or js_ent_bar != bar_index)
-        r += ", ya hubo Judas hoy"
+    if js_n_hoy >= js_max and (na(js_ent_bar) or js_ent_bar != bar_index)
+        r += ", ya hubo " + str.tostring(js_max) + " Judas hoy"
     if strategy.position_size != 0 and (na(js_ent_bar) or js_ent_bar != bar_index)
         r += ", operación abierta"
     if senal_c or senal_v or senal_fc or senal_fv or senal_ic or senal_iv
@@ -1329,10 +1346,10 @@ if js_diag and usar_js and operable and cerrada
     // Barrido sin confirmación a tiempo (se acaban las velas o el horario)
     if not na(js_c_bar) and (na(js_c_fin) or js_c_fin != js_c_bar) and (bar_index - js_c_bar == js_vent + 1 or (not js_en_h and js_en_h[1]))
         js_c_fin := js_c_bar
-        label.new(bar_index, low - 0.5 * atr, "✕ Judas ▲: sin confirmación", style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
+        label.new(bar_index, low - 0.5 * atr, "✕ Judas ▲: sin confirmación" + (js_conf == "Sin confirmación" ? " (no vuelve dentro del nivel)" : ""), style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
     if not na(js_v_bar) and (na(js_v_fin) or js_v_fin != js_v_bar) and (bar_index - js_v_bar == js_vent + 1 or (not js_en_h and js_en_h[1]))
         js_v_fin := js_v_bar
-        label.new(bar_index, high + 0.5 * atr, "✕ Judas ▼: sin confirmación", style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
+        label.new(bar_index, high + 0.5 * atr, "✕ Judas ▼: sin confirmación" + (js_conf == "Sin confirmación" ? " (no vuelve dentro del nivel)" : ""), style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
 
 // Cierre manual en TradingView de una operación desincronizada: la que ya estaba abierta al cargar la
 // estrategia (timenow en la primera vela = momento de la carga o de crear la alerta)
