@@ -151,6 +151,10 @@ js_max     = input.int(1, "Judas por día (máximo)", minval=1, maxval=10, group
 js_sl      = input.string("Última vela de reversa", "SL detrás de", options=["Última vela de reversa", "Extremo del barrido"], group=g_js, tooltip="Última vela de reversa: en una compra, la última vela bajista antes de la entrada (en una venta, la última alcista); el SL va por debajo de su bajo (por encima de su alto) con el margen del SL del setup.")
 js_tp_pts  = input.float(65, "El TP pasa el POC en … puntos (0 = TP justo en el POC)", minval=0, step=5, group=g_js, tooltip="En una compra el TP va este número de puntos por encima del POC; en una venta, por debajo. En el MNQ 1 punto = 2 $ por contrato.")
 js_min_rr  = input.float(0.4, "Riesgo/beneficio mínimo hasta el TP", minval=0.3, step=0.1, group=g_js, tooltip="Si el POC está al otro lado de la entrada o demasiado cerca para este riesgo/beneficio, no se entra.")
+js_be_pts  = input.float(0, "Break even del Judas al ir ganando … puntos (0 = el BE general en R)", minval=0, step=5, group=g_js, tooltip="Cuando el Judas va ganando estos puntos, el SL pasa a la entrada (con los ticks de beneficio del break even general). Con 0 usa el break even de las entradas por FVG, que va en R y con SL grandes llega tarde. En el MNQ 1 punto = 2 $.")
+js_tr_on   = input.bool(false, "Trailing del Judas: desde", group=g_js, inline="jstr")
+js_tr_ini  = input.float(150, "puntos a favor,", minval=5, step=5, group=g_js, inline="jstr")
+js_tr_dis  = input.float(75, "SL a … puntos del máximo", minval=5, step=5, group=g_js, inline="jstr", tooltip="Cuando el Judas ha ido ganando los primeros puntos, el SL sigue al máximo (en compras) o al mínimo (en ventas) a la distancia del segundo valor. Sirve para subir el TP sin devolver lo ganado si el precio se da la vuelta antes de llegar.")
 js_diag    = input.bool(true, "Marcar los barridos y por qué no entra", group=g_js, tooltip="Etiqueta morada pequeña en el primer barrido del día de Asia/Londres dentro del horario (◆ barrido) y etiqueta gris con el motivo cuando hay barrido pero no se entra: sin confirmación, operación abierta, otra entrada en la misma vela, POC al otro lado, RR bajo, SL grande, tope o pérdida diaria, ya hubo Judas hoy…")
 
 g_smt      = "SMT (punto extra)"
@@ -1021,6 +1025,7 @@ var float op_r  = na
 var bool  op_be = false
 var float op_ber = na   // break even de la operación en curso (setup o FVG)
 var bool  op_imp = false  // la operación en curso es un impulso
+var bool  op_js = false   // la operación en curso es un Judas swing
 var float op_stop = na    // SL actual de la operación
 var float op_ext = na     // máximo (compras) o mínimo (ventas) alcanzado desde la entrada
 // Etiqueta de la última señal y operaciones cerradas en ese momento: si su orden se cancela sin llenarse,
@@ -1057,6 +1062,7 @@ if senal_c
             ops_hoy += 1
         op_setup := true
         op_imp := false
+        op_js := false
         op_stop := sl
         ult_lbl := dibujar(true, ent, sl, tp, "▲ SETUP " + str.tostring(punt_c) + "/6\nBarrido " + mc_txt + (smt_c ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1091,6 +1097,7 @@ if senal_v
             ops_hoy += 1
         op_setup := true
         op_imp := false
+        op_js := false
         op_stop := sl
         ult_lbl := dibujar(false, ent, sl, tp, "▼ SETUP " + str.tostring(punt_v) + "/6\nBarrido " + mv_txt + (smt_v ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1120,6 +1127,7 @@ if senal_fc
         ops_hoy += 1
         op_setup := false
         op_imp := false
+        op_js := false
         op_stop := sl
         ult_lbl := dibujar(true, ent, sl, tp, "▲ FVG RESPETADO\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1147,6 +1155,7 @@ if senal_fv
         ops_hoy += 1
         op_setup := false
         op_imp := false
+        op_js := false
         op_stop := sl
         ult_lbl := dibujar(false, ent, sl, tp, "▼ FVG RESPETADO\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1172,6 +1181,7 @@ if senal_ic
         ops_hoy += 1
         op_setup := false
         op_imp := true
+        op_js := false
         op_stop := sl
         ult_lbl := dibujar(true, ent, sl, tp, "▲ IMPULSO\nTP " + str.tostring(rr, "#.#") + "R")
         ult_ct := strategy.closedtrades
@@ -1195,6 +1205,7 @@ if senal_iv
         ops_hoy += 1
         op_setup := false
         op_imp := true
+        op_js := false
         op_stop := sl
         ult_lbl := dibujar(false, ent, sl, tp, "▼ IMPULSO\nTP " + str.tostring(rr, "#.#") + "R")
         ult_ct := strategy.closedtrades
@@ -1244,8 +1255,10 @@ if senal_jc
         ops_hoy += 1
         op_setup := false
         op_imp := false
+        op_js := false
         op_stop := sl
         js_n_hoy += 1
+        op_js := true
         js_ent_bar := bar_index
         ult_lbl := dibujar(true, ent, sl, tp, "▲ JUDAS SWING\nTP POC" + (js_tp_pts > 0 ? "+" + str.tostring(js_tp_pts) : "") + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1268,8 +1281,10 @@ if senal_jv
         ops_hoy += 1
         op_setup := false
         op_imp := false
+        op_js := false
         op_stop := sl
         js_n_hoy += 1
+        op_js := true
         js_ent_bar := bar_index
         ult_lbl := dibujar(false, ent, sl, tp, "▼ JUDAS SWING\nTP POC" + (js_tp_pts > 0 ? "−" + str.tostring(js_tp_pts) : "") + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1363,7 +1378,9 @@ if strategy.position_size != 0 and cerrada
     largo = strategy.position_size > 0
     entp  = strategy.position_avg_price
     ber = na(op_ber) ? be_r : op_ber
-    if ber > 0 and not op_be and not na(op_r) and (largo ? high - entp >= ber * op_r : entp - low >= ber * op_r)
+    be_js = op_js and js_be_pts > 0
+    be_ok = be_js ? (largo ? high - entp >= js_be_pts : entp - low >= js_be_pts) : ber > 0 and not na(op_r) and (largo ? high - entp >= ber * op_r : entp - low >= ber * op_r)
+    if not op_be and be_ok
         op_be := true
         be_px = largo ? entp + be_ticks * syminfo.mintick : entp - be_ticks * syminfo.mintick
         op_stop := be_px
@@ -1376,6 +1393,13 @@ if strategy.position_size != 0 and cerrada
             op_stop := tr_px
             op_be := true
             strategy.exit(largo ? "Salida compra" : "Salida venta", largo ? "Compra" : "Venta", stop=tr_px, limit=largo ? op_tp - ct_sync * syminfo.mintick : op_tp + ct_sync * syminfo.mintick, comment_loss="Trailing", comment_profit="TP", alert_message=ct_cerrar)
+    // Trailing del Judas (en puntos)
+    if js_tr_on and op_js and (largo ? op_ext - entp : entp - op_ext) >= js_tr_ini
+        trj_px = math.round_to_mintick(largo ? op_ext - js_tr_dis : op_ext + js_tr_dis)
+        if na(op_stop) or (largo ? trj_px > op_stop : trj_px < op_stop)
+            op_stop := trj_px
+            op_be := true
+            strategy.exit(largo ? "Salida compra" : "Salida venta", largo ? "Compra" : "Venta", stop=trj_px, limit=largo ? op_tp - ct_sync * syminfo.mintick : op_tp + ct_sync * syminfo.mintick, comment_loss="Trailing", comment_profit="TP", alert_message=ct_cerrar)
     if max_velas_op > 0 and bar_index - strategy.opentrades.entry_bar_index(0) >= max_velas_op
         strategy.close_all(comment="Tiempo máximo", alert_message=ct_cerrar)
 
