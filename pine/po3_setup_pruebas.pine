@@ -142,6 +142,14 @@ imp_sl_ap  = input.bool(true, "Los SL de impulso van aparte de los 'SL seguidos'
 imp_max_sl = input.int(3, "Sin más impulsos ese día tras … SL de impulso (0 = sin límite)", minval=0, maxval=10, group=g_imp)
 imp_sin_bloq = input.bool(false, "Los impulsos se saltan las franjas bloqueadas (solo usan su propio horario)", group=g_imp, tooltip="Marcado: las franjas de 'No abrir operaciones de' / 'Tampoco de' (apartado Señal) no afectan a los impulsos; solo cuentan sus horarios 1 y 2 de aquí (hora de Madrid). Tampoco se cancela por la franja bloqueada la orden límite de un impulso que esté esperando. El setup y el FVG siguen respetando el bloqueo.")
 
+g_js       = "Entrada Judas swing (apertura de NY)"
+usar_js    = input.bool(false, "Entrar en el Judas swing de la apertura de NY", group=g_js, tooltip="En su horario, el precio barre el alto o el bajo de Asia o de Londres (sesiones ya cerradas) y se da la vuelta. Se entra a mercado cuando se confirma el giro con un CHoCH o con un iFVG (una vela cierra al otro lado del último FVG en contra, aunque no sea una sola vela con fuerza). SL detrás de la última vela de reversa y TP en el POC del día. Como mucho una entrada de este tipo al día. Tiene su propio horario: no le afectan las franjas bloqueadas ni los rangos.")
+js_h       = input.session("1530-1630", "Horario (hora de Madrid)", group=g_js)
+js_conf    = input.string("CHoCH o iFVG", "Confirmación del giro", options=["CHoCH o iFVG", "Solo CHoCH", "Solo iFVG"], group=g_js)
+js_vent    = input.int(12, "Velas máximas entre el barrido y la confirmación", minval=1, maxval=60, group=g_js)
+js_sl      = input.string("Última vela de reversa", "SL detrás de", options=["Última vela de reversa", "Extremo del barrido"], group=g_js, tooltip="Última vela de reversa: en una compra, la última vela bajista antes de la entrada (en una venta, la última alcista); el SL va por debajo de su bajo (por encima de su alto) con el margen del SL del setup.")
+js_min_rr  = input.float(1.0, "Riesgo/beneficio mínimo hasta el POC", minval=0.3, step=0.1, group=g_js, tooltip="Si el POC está al otro lado de la entrada o demasiado cerca para este riesgo/beneficio, no se entra.")
+
 g_smt      = "SMT (punto extra)"
 usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
 smt_sym    = input.symbol("CME_MINI:MES1!", "Comparar con", group=g_smt)
@@ -855,6 +863,71 @@ imp_hora_ok = not imp_h_on or not na(time(timeframe.period, imp_h1, "Europe/Madr
 imp_dia_ok  = imp_max_sl == 0 or imp_sl_hoy < imp_max_sl
 senal_ic = usar_imp and puede_i and not senal_c and not senal_v and not senal_fc and not senal_fv and dir_op != "Solo ventas" and en_horario and imp_c and (not imp_bias or bias_c or imp_fuerte_c) and (not imp_estr or tend_sw == 1) and imp_hora_ok and imp_dia_ok
 senal_iv = usar_imp and puede_i and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and dir_op != "Solo compras" and en_horario and imp_v and (not imp_bias or bias_v or imp_fuerte_v) and (not imp_estr or tend_sw == -1) and imp_hora_ok and imp_dia_ok
+
+// POC del día: precio con más volumen desde el inicio del día (el volumen de cada vela se reparte entre
+// sus tramos de precio)
+var map<int, float> poc_vol = map.new<int, float>()
+var float poc_px  = na
+var float poc_max = 0.0
+var int   poc_ini = na
+if (ver_poc or usar_js) and timeframe.isintraday
+    paso = poc_tk * syminfo.mintick
+    if nuevo_dia or na(poc_ini)
+        poc_vol.clear()
+        poc_max := 0.0
+        poc_px := na
+        poc_ini := bar_index
+    b0 = int(math.floor(low / paso))
+    b1 = int(math.floor(high / paso))
+    v = volume / (b1 - b0 + 1)
+    for b = b0 to b1
+        nv = nz(poc_vol.get(b)) + v
+        poc_vol.put(b, nv)
+        if nv > poc_max
+            poc_max := nv
+            poc_px := math.round_to_mintick((b + 0.5) * paso)
+
+// Judas swing de la apertura de NY: barrido del alto/bajo de Asia o Londres en su horario y giro
+// confirmado por CHoCH o iFVG
+js_en_h = not na(time(timeframe.period, js_h, "Europe/Madrid"))
+var int   js_c_bar = na    // vela del bajo barrido más profundo (busca compra)
+var float js_c_ext = na
+var int   js_v_bar = na    // vela del alto barrido más alto (busca venta)
+var float js_v_ext = na
+var bool  js_hoy = false   // ya hubo entrada Judas hoy
+var float js_fb_top = na   // último FVG bajista sin invertir: su borde de arriba
+var float js_fa_bot = na   // último FVG alcista sin invertir: su borde de abajo
+if nuevo_dia
+    js_hoy := false
+    js_c_bar := na
+    js_c_ext := na
+    js_v_bar := na
+    js_v_ext := na
+if cerrada and high < low[2]
+    js_fb_top := low[2]
+if cerrada and low > high[2]
+    js_fa_bot := high[2]
+if js_en_h and cerrada
+    if (not na(asia_lv) and low < asia_lv) or (not na(lon_lv) and low < lon_lv)
+        if na(js_c_ext) or low < js_c_ext
+            js_c_bar := bar_index
+            js_c_ext := low
+    if (not na(asia_hv) and high > asia_hv) or (not na(lon_hv) and high > lon_hv)
+        if na(js_v_ext) or high > js_v_ext
+            js_v_bar := bar_index
+            js_v_ext := high
+js_ifvg_c = not na(js_fb_top) and close > js_fb_top
+js_ifvg_v = not na(js_fa_bot) and close < js_fa_bot
+js_conf_c = js_conf == "Solo CHoCH" ? choch_alc : js_conf == "Solo iFVG" ? js_ifvg_c : (choch_alc or js_ifvg_c)
+js_conf_v = js_conf == "Solo CHoCH" ? choch_baj : js_conf == "Solo iFVG" ? js_ifvg_v : (choch_baj or js_ifvg_v)
+puede_j = usar_js and js_en_h and not js_hoy and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not setup_pend and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv
+senal_jc = puede_j and dir_op != "Solo ventas" and not na(js_c_bar) and bar_index - js_c_bar <= js_vent and close > js_c_ext and js_conf_c
+senal_jv = puede_j and dir_op != "Solo compras" and not na(js_v_bar) and bar_index - js_v_bar <= js_vent and close < js_v_ext and js_conf_v and not senal_jc
+// Un FVG que ya se ha cerrado del otro lado deja de valer para el iFVG
+if js_ifvg_c
+    js_fb_top := na
+if js_ifvg_v
+    js_fa_bot := na
 // Por qué no entra un impulso (solo visual)
 imp_motivos(bool compra) =>
     string r = ""
@@ -1118,6 +1191,68 @@ if senal_iv
         ult_ct := strategy.closedtrades
         alert("▼ Impulso, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
 
+// Entrada Judas swing: a mercado al confirmarse el giro; SL detrás de la última vela de reversa (o del
+// extremo del barrido) y TP en el POC del día
+if senal_jc
+    ent = close
+    float ref = na
+    if js_sl == "Última vela de reversa"
+        for k = 0 to 10
+            if close[k] < open[k]
+                ref := low[k]
+                break
+    ref := na(ref) ? js_c_ext : ref
+    sl = ref - sl_buf * atr
+    riesgo = ent - sl
+    if riesgo > 0 and not na(poc_px) and poc_px > ent and (poc_px - ent) / riesgo >= js_min_rr and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
+        tp = tope_tp(true, ent, poc_px)
+        rr = (tp - ent) / riesgo
+        strategy.entry("Compra", strategy.long, comment="Judas" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+        strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_r
+        orden_bar := bar_index
+        ops_hoy += 1
+        op_setup := false
+        op_imp := false
+        op_stop := sl
+        js_hoy := true
+        ult_lbl := dibujar(true, ent, sl, tp, "▲ JUDAS SWING\nTP POC · RR " + str.tostring(rr, "#.#"))
+        ult_ct := strategy.closedtrades
+        alert("▲ Judas swing, compra en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+
+if senal_jv
+    ent = close
+    float ref = na
+    if js_sl == "Última vela de reversa"
+        for k = 0 to 10
+            if close[k] > open[k]
+                ref := high[k]
+                break
+    ref := na(ref) ? js_v_ext : ref
+    sl = ref + sl_buf * atr
+    riesgo = sl - ent
+    if riesgo > 0 and not na(poc_px) and poc_px < ent and (ent - poc_px) / riesgo >= js_min_rr and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
+        tp = tope_tp(false, ent, poc_px)
+        rr = (ent - tp) / riesgo
+        strategy.entry("Venta", strategy.short, comment="Judas" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+        strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_r
+        orden_bar := bar_index
+        ops_hoy += 1
+        op_setup := false
+        op_imp := false
+        op_stop := sl
+        js_hoy := true
+        ult_lbl := dibujar(false, ent, sl, tp, "▼ JUDAS SWING\nTP POC · RR " + str.tostring(rr, "#.#"))
+        ult_ct := strategy.closedtrades
+        alert("▼ Judas swing, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+
 // Cierre manual en TradingView de una operación desincronizada: la que ya estaba abierta al cargar la
 // estrategia (timenow en la primera vela = momento de la carga o de crear la alerta)
 var int t_carga = timenow
@@ -1174,34 +1309,16 @@ if cerrar_ses and fin_ny
         strategy.close_all(comment="Cierre fin sesión NY", immediately=true, alert_message=ct_cerrar)
 
 // ─────────────────────────────
-// POC DEL DÍA (solo visual): precio con más volumen desde el inicio del día
+// POC DEL DÍA (dibujo): el cálculo está antes de las entradas (lo usa el Judas swing como TP)
 // ─────────────────────────────
-var map<int, float> poc_vol = map.new<int, float>()
-var float poc_px  = na
-var float poc_max = 0.0
-var int   poc_ini = na
 var line  poc_ln  = na
 var label poc_lb  = na
 if ver_poc and timeframe.isintraday
-    paso = poc_tk * syminfo.mintick
-    if nuevo_dia or na(poc_ini)
-        poc_vol.clear()
-        poc_max := 0.0
-        poc_px := na
-        poc_ini := bar_index
+    if nuevo_dia
         if not na(poc_lb)
             label.delete(poc_lb)
         poc_ln := na
         poc_lb := na
-    b0 = int(math.floor(low / paso))
-    b1 = int(math.floor(high / paso))
-    v = volume / (b1 - b0 + 1)
-    for b = b0 to b1
-        nv = nz(poc_vol.get(b)) + v
-        poc_vol.put(b, nv)
-        if nv > poc_max
-            poc_max := nv
-            poc_px := math.round_to_mintick((b + 0.5) * paso)
     if not na(poc_px)
         if na(poc_ln)
             poc_ln := line.new(poc_ini, poc_px, bar_index, poc_px, color=color.new(color.fuchsia, 0), width=2)
