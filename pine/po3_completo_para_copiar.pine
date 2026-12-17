@@ -25,7 +25,7 @@ _rj=input.session("1800-0200","Sesión de Asia (hora de Nueva York)",group=_cw)
 _rw=input.session("0200-0930","Sesión de Londres (hora de Nueva York)",group=_cw)
 _tr=input.session("0930-1600","Sesión de Nueva York (hora de Nueva York)",group=_cw)
 _or=input.bool(true,"Alto y bajo de la semana anterior",group=_cw)
-_kf=input.bool(true,"Aperturas de las 00:00 y las 08:30 de Nueva York (06:00 y 14:30 Madrid)",group=_cw)
+_kf=input.bool(false,"Aperturas de las 00:00 y las 08:30 de Nueva York (06:00 y 14:30 Madrid)",group=_cw)
 _nd=input.bool(true,"Máximos y mínimos de Asia, Londres y Nueva York (los manipulados quedan en gris)",group=_cw)
 _db="FVG por temporalidad (solo se ven los activados)"
 _ao=input.bool(true,"FVG H4",inline="fvgtf1",group=_db)
@@ -40,7 +40,7 @@ _ln=input.int(100,"Máx. zonas dibujadas a la vez (menos = más rápido)",minval
 _pz=input.float(0.0,"Dibujar solo zonas a menos de este % del precio (0 = todas)",minval=0,step=0.5,group=_db)
 _ke="Estructura (CHoCH / BOS)"
 _ca=input.int(1,"Estructura interna: sensibilidad (velas a cada lado)",minval=1,group=_ke)
-_ix=input.bool(true,"Mostrar estructura interna (pequeña y discreta)",group=_ke)
+_ix=input.bool(false,"Mostrar estructura interna (pequeña y discreta)",group=_ke)
 _fp=input.bool(true,"Mostrar estructura de swing (la tendencia principal)",group=_ke)
 _cf=input.int(7,"Estructura de swing: sensibilidad (velas a cada lado)",minval=3,maxval=30,group=_ke)
 _ue=1.1

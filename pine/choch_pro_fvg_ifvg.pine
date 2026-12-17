@@ -35,7 +35,7 @@ ses_asia_h    = input.session("1800-0200", "Sesión de Asia (hora de Nueva York)
 ses_lon_h     = input.session("0200-0930", "Sesión de Londres (hora de Nueva York)", group=g_extra)
 ses_ny_h      = input.session("0930-1600", "Sesión de Nueva York (hora de Nueva York)", group=g_extra)
 info_semana   = input.bool(true, "Alto y bajo de la semana anterior", group=g_extra)
-info_aperturas = input.bool(true, "Aperturas de las 00:00 y las 08:30 de Nueva York (06:00 y 14:30 Madrid)", group=g_extra)
+info_aperturas = input.bool(false, "Aperturas de las 00:00 y las 08:30 de Nueva York (06:00 y 14:30 Madrid)", group=g_extra)
 info_ses_lin  = input.bool(true, "Máximos y mínimos de Asia, Londres y Nueva York (los manipulados quedan en gris)", group=g_extra)
 
 // Interruptores de FVG por temporalidad (arriba en Ajustes): solo se ven y se calculan los activados.
@@ -65,7 +65,7 @@ g_est        = "Estructura (CHoCH / BOS)"
 // fallidos/de riesgo, los Order Blocks y el filtro de rangos) se dibuja pequeña y discreta, y la de
 // SWING (pivotes grandes, la tendencia de verdad) se dibuja más visible por encima.
 periodo      = input.int(1, "Estructura interna: sensibilidad (velas a cada lado)", minval=1, group=g_est)
-mostrar_interna = input.bool(true, "Mostrar estructura interna (pequeña y discreta)", group=g_est)
+mostrar_interna = input.bool(false, "Mostrar estructura interna (pequeña y discreta)", group=g_est)
 mostrar_swing   = input.bool(true, "Mostrar estructura de swing (la tendencia principal)", group=g_est)
 swing_len       = input.int(7, "Estructura de swing: sensibilidad (velas a cada lado)", minval=3, maxval=30, group=g_est)
 vol_mult     = 1.1
