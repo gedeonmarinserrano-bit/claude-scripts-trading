@@ -152,6 +152,7 @@ js_sl      = input.string("Última vela de reversa", "SL detrás de", options=["
 js_tp_pts  = input.float(65, "El TP pasa el POC en … puntos (0 = TP justo en el POC)", minval=0, step=5, group=g_js, tooltip="En una compra el TP va este número de puntos por encima del POC; en una venta, por debajo. En el MNQ 1 punto = 2 $ por contrato.")
 js_min_rr  = input.float(0.5, "Riesgo/beneficio mínimo hasta el TP", minval=0.3, step=0.1, group=g_js, tooltip="Si el POC está al otro lado de la entrada o demasiado cerca para este riesgo/beneficio, no se entra.")
 js_sl_max  = input.float(130, "SL máximo del Judas (puntos, 0 = sin límite)", minval=0, step=10, group=g_js, tooltip="Si el SL queda más lejos de la entrada que estos puntos, no se entra. Evita los Judas con SL enorme y TP corto que deja pasar un riesgo/beneficio mínimo bajo (por ejemplo, el del 16/11: SL de unos 177 puntos, −355 $). En el MNQ 1 punto = 2 $.")
+js_ext_max = input.float(200, "No entrar si el barrido se ha alejado del nivel más de … puntos (0 = sin límite)", minval=0, step=10, group=g_js, tooltip="Si después de pasar el alto o el bajo de Asia/Londres el precio sigue más de estos puntos en esa dirección, ya no es un Judas (una falsa ruptura) sino una continuación, y no se entra en contra. En el MNQ 1 punto = 2 $.")
 js_be_pts  = input.float(0, "Break even del Judas al ir ganando … puntos (0 = el BE general en R)", minval=0, step=5, group=g_js, tooltip="Cuando el Judas va ganando estos puntos, el SL pasa a la entrada (con los ticks de beneficio del break even general). Con 0 usa el break even de las entradas por FVG, que va en R y con SL grandes llega tarde. En el MNQ 1 punto = 2 $.")
 js_tr_on   = input.bool(false, "Trailing del Judas: desde", group=g_js, inline="jstr")
 js_tr_ini  = input.float(150, "puntos a favor,", minval=5, step=5, group=g_js, inline="jstr")
@@ -935,8 +936,8 @@ js_ifvg_v = not na(js_fa_bot) and close < js_fa_bot
 js_conf_c = js_conf == "Sin confirmación" ? not na(js_c_lvl) and close > js_c_lvl : js_conf == "Solo CHoCH" ? choch_alc : js_conf == "Solo iFVG" ? js_ifvg_c : (choch_alc or js_ifvg_c)
 js_conf_v = js_conf == "Sin confirmación" ? not na(js_v_lvl) and close < js_v_lvl : js_conf == "Solo CHoCH" ? choch_baj : js_conf == "Solo iFVG" ? js_ifvg_v : (choch_baj or js_ifvg_v)
 puede_j = usar_js and js_en_h and js_n_hoy < js_max and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not setup_pend and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv
-senal_jc = puede_j and dir_op != "Solo ventas" and not na(js_c_bar) and bar_index - js_c_bar <= js_vent and close > js_c_ext and js_conf_c
-senal_jv = puede_j and dir_op != "Solo compras" and not na(js_v_bar) and bar_index - js_v_bar <= js_vent and close < js_v_ext and js_conf_v and not senal_jc
+senal_jc = puede_j and dir_op != "Solo ventas" and not na(js_c_bar) and bar_index - js_c_bar <= js_vent and close > js_c_ext and js_conf_c and (js_ext_max == 0 or js_c_lvl - js_c_ext <= js_ext_max)
+senal_jv = puede_j and dir_op != "Solo compras" and not na(js_v_bar) and bar_index - js_v_bar <= js_vent and close < js_v_ext and js_conf_v and not senal_jc and (js_ext_max == 0 or js_v_ext - js_v_lvl <= js_ext_max)
 // Un FVG que ya se ha cerrado del otro lado deja de valer para el iFVG
 if js_ifvg_c
     js_fb_top := na
@@ -1327,6 +1328,8 @@ js_motivo(bool compra) =>
         r += ", cupo diario"
     if (cerrar_ses and fin_ny) or ult_ny
         r += ", fin de NY"
+    if js_ext_max > 0 and (compra ? js_c_lvl - js_c_ext : js_v_ext - js_v_lvl) > js_ext_max
+        r += ", continuación de " + str.tostring(compra ? js_c_lvl - js_c_ext : js_v_ext - js_v_lvl, "#") + " puntos"
     if na(poc_px)
         r += ", sin POC"
     else if compra ? poc_px <= close : poc_px >= close
