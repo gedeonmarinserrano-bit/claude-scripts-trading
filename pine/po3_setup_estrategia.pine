@@ -37,7 +37,7 @@ strategy("PO3", shorttitle="PO3", overlay=true, initial_capital=10000, default_q
 // AJUSTES
 // ─────────────────────────────
 g_s        = "Señal"
-usar_setup = input.bool(true, "Entrar en el setup (manipulación + CHoCH)", group=g_s, tooltip="Desmarcado: no se abren operaciones de setup (Setup 4/6, 5/6…). Siguen funcionando las entradas por FVG respetado, impulso y Judas swing.")
+usar_setup = input.bool(false, "Entrar en el setup (manipulación + CHoCH)", group=g_s, tooltip="Desmarcado: no se abren operaciones de setup (Setup 4/6, 5/6…). Siguen funcionando las entradas por FVG respetado, impulso y Judas swing.")
 dir_op     = input.string("Compras y ventas", "Operar", options=["Compras y ventas", "Solo compras", "Solo ventas"], group=g_s)
 horario    = input.string("Todo el horario de mercado", "Horario de las señales", options=["Todo el horario de mercado", "Solo apertura de Nueva York (15:30-17:00 Madrid)"], group=g_s)
 bloq_on    = input.bool(true, "No abrir operaciones de", group=g_s, inline="bloq")
