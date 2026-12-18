@@ -159,6 +159,8 @@ js_tr_on   = input.bool(false, "Trailing del Judas: desde", group=g_js, inline="
 js_tr_ini  = input.float(150, "puntos a favor,", minval=5, step=5, group=g_js, inline="jstr")
 js_tr_dis  = input.float(75, "SL a … puntos del máximo", minval=5, step=5, group=g_js, inline="jstr", tooltip="Cuando el Judas ha ido ganando los primeros puntos, el SL sigue al máximo (en compras) o al mínimo (en ventas) a la distancia del segundo valor. Sirve para subir el TP sin devolver lo ganado si el precio se da la vuelta antes de llegar.")
 js_diag    = input.bool(true, "Marcar los barridos y por qué no entra", group=g_js, tooltip="Etiqueta morada pequeña en el primer barrido del día de Asia/Londres dentro del horario (◆ barrido) y etiqueta gris con el motivo cuando hay barrido pero no se entra: sin confirmación, operación abierta, otra entrada en la misma vela, POC al otro lado, RR bajo, SL grande, tope o pérdida diaria, ya hubo Judas hoy…")
+js_m1      = input.bool(false, "Confirmación del Judas en M1 (barrido, CHoCH/iFVG y SL con velas de 1 minuto)", group=g_js, inline="jsm1", tooltip="Lee las 5 velas de M1 de cada vela de M5. El barrido, el CHoCH o iFVG y la última vela de reversa (SL) se buscan en M1; el giro tiene que llegar después del punto más extremo del barrido. La entrada sigue siendo al cierre de la vela de M5. TradingView da menos historial de M1: el backtest puede cubrir menos semanas.")
+js_m1_piv  = input.int(2, "pivotes M1 (velas a cada lado)", minval=1, maxval=10, group=g_js, inline="jsm1")
 
 g_smt      = "SMT (punto extra)"
 usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
@@ -934,8 +936,116 @@ if js_en_h and cerrada
             js_v_lvl := math.max(not na(asia_hv) and high > asia_hv ? asia_hv : -1e10, not na(lon_hv) and high > lon_hv ? lon_hv : -1e10)
 js_ifvg_c = not na(js_fb_top) and close > js_fb_top
 js_ifvg_v = not na(js_fa_bot) and close < js_fa_bot
-js_conf_c = js_conf == "Sin confirmación" ? not na(js_c_lvl) and close > js_c_lvl : js_conf == "Solo CHoCH" ? choch_alc : js_conf == "Solo iFVG" ? js_ifvg_c : (choch_alc or js_ifvg_c)
-js_conf_v = js_conf == "Sin confirmación" ? not na(js_v_lvl) and close < js_v_lvl : js_conf == "Solo CHoCH" ? choch_baj : js_conf == "Solo iFVG" ? js_ifvg_v : (choch_baj or js_ifvg_v)
+// Judas en M1: se recorren las velas de 1 minuto de esta vela de M5 (barrido, FVG, pivotes, CHoCH/iFVG y
+// última vela de reversa para el SL)
+[m1_o, m1_h, m1_l, m1_c] = request.security_lower_tf(syminfo.tickerid, "1", [open, high, low, close])
+var array<float> b1_o = array.new<float>()
+var array<float> b1_h = array.new<float>()
+var array<float> b1_l = array.new<float>()
+var array<float> b1_c = array.new<float>()
+var int   m1_n     = 0
+var float m1_lph   = na
+var float m1_lpl   = na
+var int   m1_tend  = 0
+var float m1_fb_top = na
+var float m1_fa_bot = na
+var float m1_c_ext = na
+var int   m1_c_idx = na
+var float m1_v_ext = na
+var int   m1_v_idx = na
+bool  m1_conf_c = false
+bool  m1_conf_v = false
+float m1_ref_c = na
+float m1_ref_v = na
+if nuevo_dia
+    m1_c_ext := na
+    m1_c_idx := na
+    m1_v_ext := na
+    m1_v_idx := na
+if js_m1 and usar_js and timeframe.isintraday and array.size(m1_c) > 0
+    for i = 0 to array.size(m1_c) - 1
+        b1_o.push(m1_o.get(i))
+        b1_h.push(m1_h.get(i))
+        b1_l.push(m1_l.get(i))
+        b1_c.push(m1_c.get(i))
+        if b1_c.size() > 400
+            b1_o.shift()
+            b1_h.shift()
+            b1_l.shift()
+            b1_c.shift()
+        m1_n += 1
+        n1 = b1_c.size()
+        k1 = n1 - 1
+        lo1 = b1_l.get(k1)
+        hi1 = b1_h.get(k1)
+        cl1 = b1_c.get(k1)
+        // Barrido en M1 (dentro del horario del Judas)
+        if js_en_h
+            if (not na(asia_lv) and lo1 < asia_lv) or (not na(lon_lv) and lo1 < lon_lv)
+                if na(m1_c_ext) or lo1 < m1_c_ext
+                    m1_c_ext := lo1
+                    m1_c_idx := m1_n
+            if (not na(asia_hv) and hi1 > asia_hv) or (not na(lon_hv) and hi1 > lon_hv)
+                if na(m1_v_ext) or hi1 > m1_v_ext
+                    m1_v_ext := hi1
+                    m1_v_idx := m1_n
+        // FVG de M1
+        if n1 >= 3
+            if hi1 < b1_l.get(k1 - 2)
+                m1_fb_top := b1_l.get(k1 - 2)
+            if lo1 > b1_h.get(k1 - 2)
+                m1_fa_bot := b1_h.get(k1 - 2)
+        // Pivotes de M1
+        p1 = js_m1_piv
+        if n1 >= 2 * p1 + 1
+            j1 = k1 - p1
+            es_ph = true
+            es_pl = true
+            for q = k1 - 2 * p1 to k1
+                if q != j1
+                    if b1_h.get(q) >= b1_h.get(j1)
+                        es_ph := false
+                    if b1_l.get(q) <= b1_l.get(j1)
+                        es_pl := false
+            if es_ph
+                m1_lph := b1_h.get(j1)
+            if es_pl
+                m1_lpl := b1_l.get(j1)
+        // CHoCH e iFVG de M1
+        ch_c = false
+        ch_v = false
+        if not na(m1_lph) and cl1 > m1_lph
+            ch_c := m1_tend <= 0
+            m1_tend := 1
+            m1_lph := na
+        else if not na(m1_lpl) and cl1 < m1_lpl
+            ch_v := m1_tend >= 0
+            m1_tend := -1
+            m1_lpl := na
+        if_c = not na(m1_fb_top) and cl1 > m1_fb_top
+        if_v = not na(m1_fa_bot) and cl1 < m1_fa_bot
+        if if_c
+            m1_fb_top := na
+        if if_v
+            m1_fa_bot := na
+        ok_c = js_conf == "Sin confirmación" ? not na(js_c_lvl) and cl1 > js_c_lvl : js_conf == "Solo CHoCH" ? ch_c : js_conf == "Solo iFVG" ? if_c : (ch_c or if_c)
+        ok_v = js_conf == "Sin confirmación" ? not na(js_v_lvl) and cl1 < js_v_lvl : js_conf == "Solo CHoCH" ? ch_v : js_conf == "Solo iFVG" ? if_v : (ch_v or if_v)
+        if ok_c and not m1_conf_c and not na(m1_c_idx) and m1_n > m1_c_idx
+            m1_conf_c := true
+            for q = k1 to math.max(0, k1 - 15)
+                if b1_c.get(q) < b1_o.get(q)
+                    m1_ref_c := b1_l.get(q)
+                    break
+            m1_ref_c := na(m1_ref_c) ? m1_c_ext : m1_ref_c
+        if ok_v and not m1_conf_v and not na(m1_v_idx) and m1_n > m1_v_idx
+            m1_conf_v := true
+            for q = k1 to math.max(0, k1 - 15)
+                if b1_c.get(q) > b1_o.get(q)
+                    m1_ref_v := b1_h.get(q)
+                    break
+            m1_ref_v := na(m1_ref_v) ? m1_v_ext : m1_ref_v
+js_conf_c = js_m1 ? m1_conf_c : js_conf == "Sin confirmación" ? not na(js_c_lvl) and close > js_c_lvl : js_conf == "Solo CHoCH" ? choch_alc : js_conf == "Solo iFVG" ? js_ifvg_c : (choch_alc or js_ifvg_c)
+js_conf_v = js_m1 ? m1_conf_v : js_conf == "Sin confirmación" ? not na(js_v_lvl) and close < js_v_lvl : js_conf == "Solo CHoCH" ? choch_baj : js_conf == "Solo iFVG" ? js_ifvg_v : (choch_baj or js_ifvg_v)
 puede_j = usar_js and js_en_h and js_n_hoy < js_max and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not setup_pend and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv
 senal_jc = puede_j and dir_op != "Solo ventas" and not na(js_c_bar) and bar_index - js_c_bar <= js_vent and close > js_c_ext and js_conf_c and (js_ext_max == 0 or js_c_lvl - js_c_ext <= js_ext_max)
 senal_jv = puede_j and dir_op != "Solo compras" and not na(js_v_bar) and bar_index - js_v_bar <= js_vent and close < js_v_ext and js_conf_v and not senal_jc and (js_ext_max == 0 or js_v_ext - js_v_lvl <= js_ext_max)
@@ -1229,6 +1339,9 @@ if js_sl == "Última vela de reversa"
         if close[k] > open[k]
             js_ref_v := high[k]
             break
+if js_m1
+    js_ref_c := js_sl == "Última vela de reversa" ? m1_ref_c : m1_c_ext
+    js_ref_v := js_sl == "Última vela de reversa" ? m1_ref_v : m1_v_ext
 js_sl_c = (na(js_ref_c) ? js_c_ext : js_ref_c) - sl_buf * atr
 js_sl_v = (na(js_ref_v) ? js_v_ext : js_ref_v) + sl_buf * atr
 js_r_c  = close - js_sl_c
@@ -1295,10 +1408,14 @@ if senal_jv
 
 // Tras una entrada Judas, la siguiente necesita un barrido nuevo
 if js_ent_bar == bar_index and senal_jc
+    m1_c_ext := na
+    m1_c_idx := na
     js_c_bar := na
     js_c_ext := na
     js_c_lvl := na
 if js_ent_bar == bar_index and senal_jv
+    m1_v_ext := na
+    m1_v_idx := na
     js_v_bar := na
     js_v_ext := na
     js_v_lvl := na
