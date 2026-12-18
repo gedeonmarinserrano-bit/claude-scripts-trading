@@ -1,4 +1,4 @@
-// Po3 Setup NY (estrategia)
+// PO3
 // Señal de confluencia de la estrategia Bias + PO3 en la apertura de Nueva York, como estrategia de
 // TradingView para poder medirla en el Probador de estrategias. Es un script aparte: no depende del
 // indicador "Po3 + CHoCH PRO" ni lo modifica.
@@ -31,7 +31,7 @@
 // del límite y, si se llega a él, se cierra todo y no se opera más ese día).
 
 //@version=6
-strategy("Po3 Setup NY (estrategia)", shorttitle="Po3 Setup", overlay=true, initial_capital=10000, default_qty_type=strategy.fixed, default_qty_value=1, commission_type=strategy.commission.cash_per_contract, commission_value=0.5, slippage=1, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false, max_labels_count=500, max_lines_count=500)
+strategy("PO3", shorttitle="PO3", overlay=true, initial_capital=10000, default_qty_type=strategy.fixed, default_qty_value=1, commission_type=strategy.commission.cash_per_contract, commission_value=0.5, slippage=1, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false, max_labels_count=500, max_lines_count=500)
 
 // ─────────────────────────────
 // AJUSTES
