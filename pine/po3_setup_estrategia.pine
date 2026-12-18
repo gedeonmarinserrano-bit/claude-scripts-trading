@@ -49,6 +49,8 @@ bloq3_h    = input.session("0200-0300", "", group=g_s, inline="bloq3", tooltip="
 bloq4_on   = input.bool(false, "Tampoco de", group=g_s, inline="bloq4")
 bloq4_h    = input.session("1800-1900", "", group=g_s, inline="bloq4", tooltip="Hora de Nueva York. 18:00-19:00 NY = 00:00-01:00 Madrid, apertura de Asia: en la prueba perdió 240 $ en 5 operaciones. Ojo: durante las semanas de cambio de hora de marzo y octubre-noviembre la diferencia con Madrid es de 5 horas, no 6.")
 punt_min   = input.int(4, "Puntuación mínima (de 6)", minval=4, maxval=6, group=g_s, tooltip="Bias, horario, manipulación y CHoCH son siempre obligatorios (4 puntos; con todo el horario de mercado, el horario se cumple siempre). Los filtros y la SMT suman uno cada uno. Dentro de un rango nunca hay señal.")
+punt_max   = input.int(4, "Puntuación máxima del setup (6 = sin límite)", minval=4, maxval=6, group=g_s, tooltip="Con 4 solo entra el Setup 4/6. En el backtest del 19/10 al 17/12 el 4/6 dio +866 $ en 7 operaciones sin ningún SL y el 5/6 −278 $ en 6 (4 SL). Muestra pequeña.")
+setup_vol  = input.float(1.4, "Volumen mínimo del setup (× media de 20 velas, 0 = no mirar)", minval=0, step=0.1, group=g_s, tooltip="Volumen de la vela de la señal (la V de la etiqueta). En el backtest del 19/10 al 17/12 los setups con V ≥ 1,4 dieron +520 $ en 5 operaciones y los de V < 1 −182 $ en 4. Muestra pequeña.")
 piv_len    = input.int(5, "Sensibilidad de los pivotes (velas a cada lado)", minval=2, maxval=10, group=g_s)
 vent_manip = input.int(50, "Velas máximas entre la manipulación y el CHoCH", minval=3, maxval=60, group=g_s)
 min_rr     = input.float(1.5, "Riesgo/beneficio mínimo", minval=0.5, step=0.1, group=g_s)
@@ -856,8 +858,8 @@ puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not s
 puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // El setup: con prioridad tiene su cupo y puede entrar aunque haya una operación de FVG abierta
 puede_s = (prio_setup ? puede_b and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind)
-senal_c = usar_setup and puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
-senal_v = usar_setup and puede_s and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
+senal_c = usar_setup and puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min and punt_c <= punt_max and (setup_vol == 0 or vol_rel >= setup_vol)
+senal_v = usar_setup and puede_s and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and punt_v <= punt_max and (setup_vol == 0 or vol_rel >= setup_vol) and not senal_c
 fr_hora_ok = not fr_h_on or not na(time(timeframe.period, fr_h, "Europe/Madrid"))
 senal_fc = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and dir_op != "Solo ventas" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fc_ok and (not fr_bias or bias_c) and (not fr_estr or tend_sw == 1)
 senal_fv = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and not senal_fc and dir_op != "Solo compras" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fv_ok and (not fr_bias or bias_v) and (not fr_estr or tend_sw == -1)
