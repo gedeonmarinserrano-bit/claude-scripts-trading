@@ -37,6 +37,7 @@ strategy("Po3 Setup NY (estrategia)", shorttitle="Po3 Setup", overlay=true, init
 // AJUSTES
 // ─────────────────────────────
 g_s        = "Señal"
+usar_setup = input.bool(true, "Entrar en el setup (manipulación + CHoCH)", group=g_s, tooltip="Desmarcado: no se abren operaciones de setup (Setup 4/6, 5/6…). Siguen funcionando las entradas por FVG respetado, impulso y Judas swing.")
 dir_op     = input.string("Compras y ventas", "Operar", options=["Compras y ventas", "Solo compras", "Solo ventas"], group=g_s)
 horario    = input.string("Todo el horario de mercado", "Horario de las señales", options=["Todo el horario de mercado", "Solo apertura de Nueva York (15:30-17:00 Madrid)"], group=g_s)
 bloq_on    = input.bool(true, "No abrir operaciones de", group=g_s, inline="bloq")
@@ -855,8 +856,8 @@ puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not s
 puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // El setup: con prioridad tiene su cupo y puede entrar aunque haya una operación de FVG abierta
 puede_s = (prio_setup ? puede_b and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind)
-senal_c = puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
-senal_v = puede_s and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
+senal_c = usar_setup and puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
+senal_v = usar_setup and puede_s and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
 fr_hora_ok = not fr_h_on or not na(time(timeframe.period, fr_h, "Europe/Madrid"))
 senal_fc = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and dir_op != "Solo ventas" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fc_ok and (not fr_bias or bias_c) and (not fr_estr or tend_sw == 1)
 senal_fv = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and not senal_fc and dir_op != "Solo compras" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fv_ok and (not fr_bias or bias_v) and (not fr_estr or tend_sw == -1)
