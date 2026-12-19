@@ -151,6 +151,7 @@ js_vent    = input.int(12, "Velas máximas entre el barrido y la confirmación",
 js_max     = input.int(1, "Judas por día (máximo)", minval=1, maxval=10, group=g_js, tooltip="Tras una entrada Judas hace falta un barrido nuevo del alto o bajo de Asia/Londres para la siguiente.")
 js_sl      = input.string("Última vela de reversa", "SL detrás de", options=["Última vela de reversa", "Extremo del barrido"], group=g_js, tooltip="Última vela de reversa: en una compra, la última vela bajista antes de la entrada (en una venta, la última alcista); el SL va por debajo de su bajo (por encima de su alto) con el margen del SL del setup.")
 js_tp_pts  = input.float(65, "El TP pasa el POC en … puntos (0 = TP justo en el POC)", minval=0, step=5, group=g_js, tooltip="En una compra el TP va este número de puntos por encima del POC; en una venta, por debajo. En el MNQ 1 punto = 2 $ por contrato.")
+js_tp_modo = input.string("POC + puntos", "TP del Judas", options=["POC + puntos", "Lo primero: POC + puntos o Asia/Londres", "POC + puntos y BE en Asia/Londres"], group=g_js, tooltip="POC + puntos: el TP de siempre (el POC pasado los puntos de arriba). Lo primero: el TP es lo que esté más cerca de la entrada, el POC + puntos o el alto (en compras) / bajo (en ventas) de Asia o Londres más próximo al otro lado; el riesgo/beneficio mínimo se mide con ese TP. POC + puntos y BE en Asia/Londres: el TP sigue en el POC + puntos, pero cuando el precio toca ese alto/bajo de Asia o Londres el SL pasa a break even.")
 js_min_rr  = input.float(0.5, "Riesgo/beneficio mínimo hasta el TP", minval=0.3, step=0.1, group=g_js, tooltip="Si el POC está al otro lado de la entrada o demasiado cerca para este riesgo/beneficio, no se entra.")
 js_sl_max  = input.float(130, "SL máximo del Judas (puntos, 0 = sin límite)", minval=0, step=10, group=g_js, tooltip="Si el SL queda más lejos de la entrada que estos puntos, no se entra. Evita los Judas con SL enorme y TP corto que deja pasar un riesgo/beneficio mínimo bajo (por ejemplo, el del 16/11: SL de unos 177 puntos, −355 $). En el MNQ 1 punto = 2 $.")
 js_ext_max = input.float(300, "No entrar si el barrido se ha alejado del nivel más de … puntos (0 = sin límite)", minval=0, step=10, group=g_js, tooltip="Si después de pasar el alto o el bajo de Asia/Londres el precio sigue más de estos puntos en esa dirección, ya no es un Judas (una falsa ruptura) sino una continuación, y no se entra en contra. En el MNQ 1 punto = 2 $.")
@@ -1139,6 +1140,7 @@ var bool  op_be = false
 var float op_ber = na   // break even de la operación en curso (setup o FVG)
 var bool  op_imp = false  // la operación en curso es un impulso
 var bool  op_js = false   // la operación en curso es un Judas swing
+var float op_js_lvl = na  // alto/bajo de Asia o Londres al otro lado (BE del Judas en el modo 3)
 var float op_stop = na    // SL actual de la operación
 var float op_ext = na     // máximo (compras) o mínimo (ventas) alcanzado desde la entrada
 // Etiqueta de la última señal y operaciones cerradas en ese momento: si su orden se cancela sin llenarse,
@@ -1348,8 +1350,21 @@ js_r_c  = close - js_sl_c
 js_r_v  = js_sl_v - close
 js_sl_ok_c = js_r_c > 0 and (js_sl_max == 0 or js_r_c <= js_sl_max) and (max_sl_atr == 0 or js_r_c <= max_sl_atr * atr) and (max_sl_pts == 0 or js_r_c <= max_sl_pts)
 js_sl_ok_v = js_r_v > 0 and (js_sl_max == 0 or js_r_v <= js_sl_max) and (max_sl_atr == 0 or js_r_v <= max_sl_atr * atr) and (max_sl_pts == 0 or js_r_v <= max_sl_pts)
-js_tp_c = na(poc_px) ? na : poc_px + js_tp_pts
-js_tp_v = na(poc_px) ? na : poc_px - js_tp_pts
+js_tp_c0 = na(poc_px) ? na : poc_px + js_tp_pts
+js_tp_v0 = na(poc_px) ? na : poc_px - js_tp_pts
+// Alto (compras) o bajo (ventas) de Asia o Londres más cercano al otro lado de la entrada
+float js_liq_c = na
+float js_liq_v = na
+for lv in array.from(asia_hv, lon_hv)
+    if not na(lv) and lv > close and (na(js_liq_c) or lv < js_liq_c)
+        js_liq_c := lv
+for lv in array.from(asia_lv, lon_lv)
+    if not na(lv) and lv < close and (na(js_liq_v) or lv > js_liq_v)
+        js_liq_v := lv
+js_modo_1o = js_tp_modo == "Lo primero: POC + puntos o Asia/Londres"
+js_modo_be = js_tp_modo == "POC + puntos y BE en Asia/Londres"
+js_tp_c = js_modo_1o and not na(js_liq_c) and not na(js_tp_c0) ? math.min(js_tp_c0, js_liq_c) : js_tp_c0
+js_tp_v = js_modo_1o and not na(js_liq_v) and not na(js_tp_v0) ? math.max(js_tp_v0, js_liq_v) : js_tp_v0
 js_poc_ok_c = not na(poc_px) and poc_px > close and js_r_c > 0 and (js_tp_c - close) / js_r_c >= js_min_rr
 js_poc_ok_v = not na(poc_px) and poc_px < close and js_r_v > 0 and (close - js_tp_v) / js_r_v >= js_min_rr
 var int js_ent_bar = na
@@ -1375,8 +1390,9 @@ if senal_jc
         op_stop := sl
         js_n_hoy += 1
         op_js := true
+        op_js_lvl := js_modo_be and not na(js_liq_c) and js_liq_c < tp and js_liq_c - ent >= 2 * be_ticks * syminfo.mintick ? js_liq_c : na
         js_ent_bar := bar_index
-        ult_lbl := dibujar(true, ent, sl, tp, "▲ JUDAS SWING\nTP POC" + (js_tp_pts > 0 ? "+" + str.tostring(js_tp_pts) : "") + " · RR " + str.tostring(rr, "#.#"))
+        ult_lbl := dibujar(true, ent, sl, tp, "▲ JUDAS SWING\nTP " + (js_modo_1o and tp == js_liq_c ? "Asia/Londres" : "POC" + (js_tp_pts > 0 ? "+" + str.tostring(js_tp_pts) : "")) + (na(op_js_lvl) ? "" : " · BE en " + str.tostring(op_js_lvl, format.mintick)) + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
         alert("▲ Judas swing, compra en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
 
@@ -1401,8 +1417,9 @@ if senal_jv
         op_stop := sl
         js_n_hoy += 1
         op_js := true
+        op_js_lvl := js_modo_be and not na(js_liq_v) and js_liq_v > tp and ent - js_liq_v >= 2 * be_ticks * syminfo.mintick ? js_liq_v : na
         js_ent_bar := bar_index
-        ult_lbl := dibujar(false, ent, sl, tp, "▼ JUDAS SWING\nTP POC" + (js_tp_pts > 0 ? "−" + str.tostring(js_tp_pts) : "") + " · RR " + str.tostring(rr, "#.#"))
+        ult_lbl := dibujar(false, ent, sl, tp, "▼ JUDAS SWING\nTP " + (js_modo_1o and tp == js_liq_v ? "Asia/Londres" : "POC" + (js_tp_pts > 0 ? "−" + str.tostring(js_tp_pts) : "")) + (na(op_js_lvl) ? "" : " · BE en " + str.tostring(op_js_lvl, format.mintick)) + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
         alert("▼ Judas swing, venta en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
 
@@ -1502,6 +1519,8 @@ if strategy.position_size != 0 and cerrada
     ber = na(op_ber) ? be_r : op_ber
     be_js = op_js and js_be_pts > 0
     be_ok = be_js ? (largo ? high - entp >= js_be_pts : entp - low >= js_be_pts) : ber > 0 and not na(op_r) and (largo ? high - entp >= ber * op_r : entp - low >= ber * op_r)
+    // Judas en el modo 3: break even al tocar el alto/bajo de Asia o Londres
+    be_ok := be_ok or (op_js and not na(op_js_lvl) and (largo ? high >= op_js_lvl : low <= op_js_lvl))
     if not op_be and be_ok
         op_be := true
         be_px = largo ? entp + be_ticks * syminfo.mintick : entp - be_ticks * syminfo.mintick
