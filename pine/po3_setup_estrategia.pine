@@ -216,11 +216,11 @@ res_hoy = strategy.netprofit - neto_ini_dia + strategy.openprofit
 // Lo que costaría en $ que saltara el SL: puntos × valor del punto × contratos, más comisión y
 // deslizamiento de entrada y salida
 coste_sl(float riesgo) =>
-    riesgo * syminfo.pointvalue * cts + 2 * 0.5 * cts + 2 * syminfo.mintick * syminfo.pointvalue * cts
+    riesgo * syminfo.pointvalue * cts + 2 * 0.85 * cts + 2 * syminfo.mintick * syminfo.pointvalue * cts
 cabe_riesgo(float riesgo) =>
     max_perd_dia == 0 or -math.min(res_hoy, 0) + coste_sl(riesgo) <= max_perd_dia
 // Evaluación de fondeo: lo que aún se puede ganar hoy (con comisión y deslizamiento de la operación)
-gan_libre = max_gan_dia - (strategy.netprofit - neto_ini_dia) - 2 * 0.5 * cts - 2 * syminfo.mintick * syminfo.pointvalue * cts
+gan_libre = max_gan_dia - (strategy.netprofit - neto_ini_dia) - 2 * 0.85 * cts - 2 * syminfo.mintick * syminfo.pointvalue * cts
 tope_dia  = fondeo and gan_libre < 25
 // TP acercado para que la operación, si llega al TP, no haga pasar la ganancia del día del tope
 tope_tp(bool largo, float ent, float tp) =>
