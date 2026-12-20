@@ -155,6 +155,20 @@ js_sl_max  = input.float(130, "SL máximo del Judas (puntos, 0 = sin límite)", 
 js_ext_max = input.float(300, "No entrar si el barrido se ha alejado del nivel más de … puntos (0 = sin límite)", minval=0, step=10, group=g_js, tooltip="Si después de pasar el alto o el bajo de Asia/Londres el precio sigue más de estos puntos en esa dirección, ya no es un Judas (una falsa ruptura) sino una continuación, y no se entra en contra. En el MNQ 1 punto = 2 $.")
 js_diag    = input.bool(false, "Marcar los barridos y por qué no entra", group=g_js, tooltip="Etiqueta morada pequeña en el primer barrido del día de Asia/Londres dentro del horario (◆ barrido) y etiqueta gris con el motivo cuando hay barrido pero no se entra: sin confirmación, operación abierta, otra entrada en la misma vela, POC al otro lado, RR bajo, SL grande, tope o pérdida diaria, ya hubo Judas hoy…")
 
+g_orb      = "Entrada ORB (rango de apertura de NY)"
+usar_orb   = input.bool(true, "Entrar en la ruptura del rango de apertura de NY (ORB)", group=g_orb, tooltip="Rango de apertura: máximo y mínimo de las primeras velas de NY desde las 09:30 NY (15:30 Madrid casi todo el año). Cuando una vela cierra por encima del máximo (compra) o por debajo del mínimo (venta), se entra a mercado. Una sola entrada ORB al día. Tiene su propio horario: no le afectan las franjas sin operar ni los rangos; sí el tope de fondeo, la pérdida máxima y el cupo diario.")
+orb_min    = input.int(30, "Minutos del rango de apertura (desde las 09:30 NY)", minval=5, maxval=60, step=5, group=g_orb)
+orb_hasta  = input.int(75, "Se puede entrar hasta … minutos después de las 09:30 NY", minval=15, maxval=390, step=15, group=g_orb, tooltip="Por defecto hasta las 10:45 NY (16:45 Madrid). Si el precio rompe más tarde, ese día no hay ORB.")
+orb_marg   = input.float(0, "Cierre fuera del rango al menos … puntos", minval=0, step=5, group=g_orb, tooltip="En el MNQ 1 punto = 2 $. Con 0 basta con cerrar fuera del rango de apertura.")
+orb_sl     = input.string("Mitad del rango", "SL", options=["Mitad del rango", "Extremo contrario del rango"], group=g_orb)
+orb_sl_max = input.float(150, "SL máximo (puntos, 0 = sin límite)", minval=0, step=10, group=g_orb, tooltip="Si el rango de apertura es tan grande que el SL queda más lejos, ese día no hay ORB.")
+orb_tp     = input.float(4, "TP (R)", minval=0.5, step=0.25, group=g_orb)
+orb_trail  = input.bool(true, "Trailing: a partir de", group=g_orb, inline="orbtr", tooltip="Cuando la operación ha ido ganando las R de 'a partir de', el SL sigue al máximo alcanzado (mínimo en ventas) a la distancia de 'a … R'. Pensado para los días de tendencia tras la apertura. En real lo ejecuta TradingView con el cierre (flatten) de CrossTrade, como el trailing de los impulsos.")
+orb_tr_ini = input.float(1.5, "R", minval=0.25, step=0.25, group=g_orb, inline="orbtr")
+orb_tr_dis = input.float(0.25, "a … R del máximo", minval=0.25, step=0.25, group=g_orb, inline="orbtr")
+orb_bias   = input.bool(false, "Solo a favor del bias de H1", group=g_orb)
+orb_vol    = input.float(0, "Volumen mínimo de la vela de ruptura (× media de 20 velas, 0 = no mirar)", minval=0, step=0.1, group=g_orb)
+
 g_smt      = "SMT (punto extra)"
 usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
 smt_sym    = input.symbol("CME_MINI:MES1!", "Comparar con", group=g_smt)
@@ -1022,6 +1036,7 @@ var float op_r  = na
 var bool  op_be = false
 var float op_ber = na   // break even de la operación en curso (setup o FVG)
 var bool  op_imp = false  // la operación en curso es un impulso
+var bool  op_orb = false  // la operación en curso es una ORB
 var float op_stop = na    // SL actual de la operación
 var float op_ext = na     // máximo (compras) o mínimo (ventas) alcanzado desde la entrada
 // Etiqueta de la última señal y operaciones cerradas en ese momento: si su orden se cancela sin llenarse,
@@ -1058,6 +1073,7 @@ if senal_c
             ops_hoy += 1
         op_setup := true
         op_imp := false
+        op_orb := false
         op_stop := sl
         ult_lbl := dibujar(true, ent, sl, tp, "▲ SETUP " + str.tostring(punt_c) + "/6\nBarrido " + mc_txt + (smt_c ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1092,6 +1108,7 @@ if senal_v
             ops_hoy += 1
         op_setup := true
         op_imp := false
+        op_orb := false
         op_stop := sl
         ult_lbl := dibujar(false, ent, sl, tp, "▼ SETUP " + str.tostring(punt_v) + "/6\nBarrido " + mv_txt + (smt_v ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1121,6 +1138,7 @@ if senal_fc
         ops_hoy += 1
         op_setup := false
         op_imp := false
+        op_orb := false
         op_stop := sl
         ult_lbl := dibujar(true, ent, sl, tp, "▲ FVG RESPETADO\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1148,6 +1166,7 @@ if senal_fv
         ops_hoy += 1
         op_setup := false
         op_imp := false
+        op_orb := false
         op_stop := sl
         ult_lbl := dibujar(false, ent, sl, tp, "▼ FVG RESPETADO\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
         ult_ct := strategy.closedtrades
@@ -1173,6 +1192,7 @@ if senal_ic
         ops_hoy += 1
         op_setup := false
         op_imp := true
+        op_orb := false
         op_stop := sl
         ult_lbl := dibujar(true, ent, sl, tp, "▲ IMPULSO\nTP " + str.tostring(rr, "#.#") + "R")
         ult_ct := strategy.closedtrades
@@ -1196,6 +1216,7 @@ if senal_iv
         ops_hoy += 1
         op_setup := false
         op_imp := true
+        op_orb := false
         op_stop := sl
         ult_lbl := dibujar(false, ent, sl, tp, "▼ IMPULSO\nTP " + str.tostring(rr, "#.#") + "R")
         ult_ct := strategy.closedtrades
@@ -1245,6 +1266,7 @@ if senal_jc
         ops_hoy += 1
         op_setup := false
         op_imp := false
+        op_orb := false
         op_stop := sl
         js_n_hoy += 1
         js_ent_bar := bar_index
@@ -1269,6 +1291,7 @@ if senal_jv
         ops_hoy += 1
         op_setup := false
         op_imp := false
+        op_orb := false
         op_stop := sl
         js_n_hoy += 1
         js_ent_bar := bar_index
@@ -1285,6 +1308,54 @@ if js_ent_bar == bar_index and senal_jv
     js_v_bar := na
     js_v_ext := na
     js_v_lvl := na
+
+// ─────────────────────────────
+// ENTRADA ORB: RUPTURA DEL RANGO DE APERTURA DE NY
+// ─────────────────────────────
+var float orb_h = na
+var float orb_l = na
+var bool  orb_hecho = false
+orb_ini = min_ny >= 570 and min_ny < 570 + orb_min
+if orb_ini and (nuevo_dia or not (min_ny[1] >= 570 and min_ny[1] < 570 + orb_min))
+    orb_h := high
+    orb_l := low
+    orb_hecho := false
+else if orb_ini
+    orb_h := math.max(orb_h, high)
+    orb_l := math.min(orb_l, low)
+orb_vent = min_ny >= 570 + orb_min and min_ny < 570 + orb_hasta
+puede_orb = usar_orb and orb_vent and not orb_hecho and not na(orb_h) and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv and js_ent_bar != bar_index and (orb_vol == 0 or vol_rel >= orb_vol)
+senal_oc = puede_orb and dir_op != "Solo ventas" and close > orb_h + orb_marg and (not orb_bias or bias_c)
+senal_ov = puede_orb and dir_op != "Solo compras" and close < orb_l - orb_marg and (not orb_bias or bias_v) and not senal_oc
+if senal_oc or senal_ov
+    largo = senal_oc
+    ent = close
+    sl = orb_sl == "Mitad del rango" ? (orb_h + orb_l) / 2 : (largo ? orb_l : orb_h)
+    sl := largo ? sl - sl_buf * atr : sl + sl_buf * atr
+    riesgo = largo ? ent - sl : sl - ent
+    if riesgo > 0 and (orb_sl_max == 0 or riesgo <= orb_sl_max) and cabe_riesgo(riesgo)
+        tp = tope_tp(largo, ent, largo ? ent + orb_tp * riesgo : ent - orb_tp * riesgo)
+        rr = math.abs(tp - ent) / riesgo
+        if largo
+            strategy.entry("Compra", strategy.long, comment="ORB" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+            strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        else
+            strategy.entry("Venta", strategy.short, comment="ORB" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+            strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_r
+        orden_bar := bar_index
+        ops_hoy += 1
+        op_setup := false
+        op_imp := false
+        op_orb := true
+        op_stop := sl
+        ult_lbl := dibujar(largo, ent, sl, tp, (largo ? "▲" : "▼") + " ORB NY\nTP " + str.tostring(orb_tp) + "R · RR " + str.tostring(rr, "#.#"))
+        ult_ct := strategy.closedtrades
+        alert((largo ? "▲ ORB de NY, compra en " : "▼ ORB de NY, venta en ") + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
+    orb_hecho := true
 
 // Diagnóstico del Judas (solo visual): primer barrido del día y motivo cuando no se entra
 var bool js_c_marc = false   // ya marcado el primer barrido de bajos de hoy
@@ -1373,6 +1444,13 @@ if strategy.position_size != 0 and cerrada
         strategy.exit(largo ? "Salida compra" : "Salida venta", largo ? "Compra" : "Venta", stop=be_px, limit=largo ? op_tp - ct_sync * syminfo.mintick : op_tp + ct_sync * syminfo.mintick, comment_loss="BE", comment_profit="TP", alert_message=ct_cerrar)
     // Trailing de los impulsos: el SL sigue al máximo (mínimo) a imp_tr_dis R, desde que se ha ido ganando imp_tr_ini R
     op_ext := na(op_ext) ? (largo ? high : low) : (largo ? math.max(op_ext, high) : math.min(op_ext, low))
+    // Trailing de la ORB (en R)
+    if orb_trail and op_orb and not na(op_r) and (largo ? op_ext - entp : entp - op_ext) >= orb_tr_ini * op_r
+        tro_px = math.round_to_mintick(largo ? op_ext - orb_tr_dis * op_r : op_ext + orb_tr_dis * op_r)
+        if na(op_stop) or (largo ? tro_px > op_stop : tro_px < op_stop)
+            op_stop := tro_px
+            op_be := true
+            strategy.exit(largo ? "Salida compra" : "Salida venta", largo ? "Compra" : "Venta", stop=tro_px, limit=largo ? op_tp - ct_sync * syminfo.mintick : op_tp + ct_sync * syminfo.mintick, comment_loss="Trailing", comment_profit="TP", alert_message=ct_cerrar)
     if imp_trail and op_imp and not na(op_r) and (largo ? op_ext - entp : entp - op_ext) >= imp_tr_ini * op_r
         tr_px = math.round_to_mintick(largo ? op_ext - imp_tr_dis * op_r : op_ext + imp_tr_dis * op_r)
         if na(op_stop) or (largo ? tr_px > op_stop : tr_px < op_stop)
