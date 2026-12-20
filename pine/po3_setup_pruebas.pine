@@ -163,6 +163,20 @@ js_diag    = input.bool(true, "Marcar los barridos y por qué no entra", group=g
 js_m1      = input.bool(false, "Confirmación del Judas en M1 (barrido, CHoCH/iFVG y SL con velas de 1 minuto)", group=g_js, inline="jsm1", tooltip="Lee las 5 velas de M1 de cada vela de M5. El barrido, el CHoCH o iFVG y la última vela de reversa (SL) se buscan en M1; el giro tiene que llegar después del punto más extremo del barrido. La entrada sigue siendo al cierre de la vela de M5. TradingView da menos historial de M1: el backtest puede cubrir menos semanas.")
 js_m1_piv  = input.int(2, "pivotes M1 (velas a cada lado)", minval=1, maxval=10, group=g_js, inline="jsm1")
 
+g_br       = "Entrada por ruptura de rango (caja del indicador)"
+usar_br    = input.bool(false, "Entrar en la ruptura del rango del indicador", group=g_br, tooltip="Cuando el precio cierra fuera de la caja 'RANGE … BARS' del indicador (el mismo detector que el filtro de rangos) con el margen de abajo, se entra a mercado a favor de la ruptura al cierre de esa vela. Sirve para las rupturas fuertes que no retroceden lo suficiente para que entre la orden límite del impulso. Una sola entrada por rango. Respeta las franjas sin operar, el tope de fondeo, la pérdida máxima y el cupo diario.")
+br_marg    = input.float(20, "Cierre fuera de la caja al menos … puntos", minval=0, step=5, group=g_br, tooltip="En el MNQ 1 punto = 2 $. Con 0 basta con cerrar fuera de la caja.")
+br_min_vel = input.int(20, "Duración mínima del rango (velas)", minval=5, maxval=300, group=g_br)
+br_vida    = input.int(12, "La ruptura vale hasta … velas después de que el indicador dé el rango por roto", minval=1, maxval=50, group=g_br)
+br_vol     = input.float(1.2, "Volumen mínimo de la vela de ruptura (× media de 20 velas, 0 = no mirar)", minval=0, step=0.1, group=g_br)
+br_sl      = input.string("Mitad de la caja", "SL", options=["Mitad de la caja", "Borde contrario de la caja"], group=g_br)
+br_tp      = input.float(1.0, "TP = … × la altura de la caja, desde el borde roto", minval=0.25, step=0.25, group=g_br)
+br_min_rr  = input.float(1.0, "Riesgo/beneficio mínimo", minval=0.3, step=0.1, group=g_br)
+br_sl_max  = input.float(150, "SL máximo (puntos, 0 = sin límite)", minval=0, step=10, group=g_br)
+br_h_on    = input.bool(true, "Solo en estos horarios", group=g_br, tooltip="Horario 1 en hora de Madrid (sesión de Londres) y horario 2 en hora de Nueva York (10:00-12:00 NY = 16:00-18:00 Madrid casi todo el año). En el backtest de PO3 las mejores horas fueron 02:00-04:00 y 16:00-18:00 de Madrid.")
+br_h1      = input.session("0200-0400", "Horario 1 (Madrid)", group=g_br, inline="brh")
+br_h2      = input.session("1000-1200", "Horario 2 (Nueva York)", group=g_br, inline="brh")
+
 g_smt      = "SMT (punto extra)"
 usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
 smt_sym    = input.symbol("CME_MINI:MES1!", "Comparar con", group=g_smt)
@@ -1436,6 +1450,62 @@ if js_ent_bar == bar_index and senal_jv
     js_v_bar := na
     js_v_ext := na
     js_v_lvl := na
+
+// ─────────────────────────────
+// ENTRADA POR RUPTURA DEL RANGO DEL INDICADOR
+// ─────────────────────────────
+// Se recuerda la última caja confirmada; tras romperse sigue valiendo br_vida velas. Una entrada por caja.
+var float br_top = na
+var float br_bot = na
+var int   br_left = na
+var int   br_fin = na
+var bool  br_usado = false
+if rg_activo
+    if rg_left != br_left
+        br_usado := false
+    br_top  := rg_top
+    br_bot  := rg_bot
+    br_left := rg_left
+    br_fin  := na
+else if not na(br_top) and na(br_fin)
+    br_fin := bar_index
+br_alt  = br_top - br_bot
+br_vivo = usar_br and not na(br_top) and not br_usado and bar_index - br_left + 1 >= br_min_vel and (na(br_fin) or bar_index - br_fin <= br_vida)
+br_hora_ok = not br_h_on or not na(time(timeframe.period, br_h1, "Europe/Madrid")) or not na(time(timeframe.period, br_h2, tz))
+puede_br = br_vivo and br_hora_ok and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not tope_dia and not parado_sl and not en_bloq and not (cerrar_ses and fin_ny) and not ult_ny and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv and js_ent_bar != bar_index and (br_vol == 0 or vol_rel >= br_vol)
+senal_bc = puede_br and dir_op != "Solo ventas" and close > br_top + br_marg and close > open
+senal_bv = puede_br and dir_op != "Solo compras" and close < br_bot - br_marg and close < open and not senal_bc
+if senal_bc or senal_bv
+    largo = senal_bc
+    ent = close
+    sl = br_sl == "Mitad de la caja" ? (br_top + br_bot) / 2 : (largo ? br_bot : br_top)
+    sl := largo ? sl - sl_buf * atr : sl + sl_buf * atr
+    riesgo = largo ? ent - sl : sl - ent
+    tp0 = largo ? br_top + br_tp * br_alt : br_bot - br_tp * br_alt
+    ok = riesgo > 0 and (br_sl_max == 0 or riesgo <= br_sl_max) and (largo ? tp0 > ent : tp0 < ent) and math.abs(tp0 - ent) / riesgo >= br_min_rr and cabe_riesgo(riesgo)
+    if ok
+        tp = tope_tp(largo, ent, tp0)
+        rr = math.abs(tp - ent) / riesgo
+        if largo
+            strategy.entry("Compra", strategy.long, comment="Ruptura" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+            strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        else
+            strategy.entry("Venta", strategy.short, comment="Ruptura" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+            strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
+        op_tp := tp
+        op_r  := riesgo
+        op_be := false
+        op_ber := be_r
+        orden_bar := bar_index
+        ops_hoy += 1
+        op_setup := false
+        op_imp := false
+        op_js := false
+        op_stop := sl
+        br_usado := true
+        ult_lbl := dibujar(largo, ent, sl, tp, (largo ? "▲" : "▼") + " RUPTURA DE RANGO\nTP " + str.tostring(br_tp) + "× caja · RR " + str.tostring(rr, "#.#"))
+        ult_ct := strategy.closedtrades
+        alert((largo ? "▲ Ruptura de rango, compra en " : "▼ Ruptura de rango, venta en ") + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
 
 // Diagnóstico del Judas (solo visual): primer barrido del día y motivo cuando no se entra
 var bool js_c_marc = false   // ya marcado el primer barrido de bajos de hoy
