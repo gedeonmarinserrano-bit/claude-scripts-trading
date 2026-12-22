@@ -169,6 +169,16 @@ orb_tr_dis = input.float(0.25, "a … R del máximo", minval=0.25, step=0.25, gr
 orb_bias   = input.bool(false, "Solo a favor del bias de H1", group=g_orb)
 orb_vol    = input.float(0, "Volumen mínimo de la vela de ruptura (× media de 20 velas, 0 = no mirar)", minval=0, step=0.1, group=g_orb)
 
+g_vd       = "Días de poco volumen"
+vd_on      = input.bool(true, "No abrir operaciones si el volumen del día va bajo", group=g_vd, tooltip="Compara el volumen acumulado del día de mercado (desde las 18:00 NY) con la media de los últimos días a la misma hora. Si va por debajo del mínimo, en los días marcados no se abre ninguna operación nueva (setup, FVG, impulsos, Judas ni ORB). Las operaciones abiertas siguen con su gestión. Pensado para días flojos como los de diciembre.")
+vd_min     = input.float(0.7, "Volumen mínimo (× media a la misma hora)", minval=0.1, maxval=2, step=0.05, group=g_vd)
+vd_dias_n  = input.int(15, "Días para la media", minval=3, maxval=20, group=g_vd)
+vd_lun     = input.bool(false, "Lunes", group=g_vd, inline="vdd")
+vd_mar     = input.bool(true, "Martes", group=g_vd, inline="vdd")
+vd_mie     = input.bool(false, "Miércoles", group=g_vd, inline="vdd")
+vd_jue     = input.bool(false, "Jueves", group=g_vd, inline="vdd")
+vd_vie     = input.bool(false, "Viernes", group=g_vd, inline="vdd")
+
 g_smt      = "SMT (punto extra)"
 usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
 smt_sym    = input.symbol("CME_MINI:MES1!", "Comparar con", group=g_smt)
@@ -218,6 +228,38 @@ en_bloq   = (bloq_on and not na(time(timeframe.period, bloq_h, tz))) or (bloq2_o
 min_ny_fin = hour(time_close, tz) * 60 + minute(time_close, tz)
 fin_ny    = min_ny < 960 and (min_ny_fin >= 960 or min_ny_fin < min_ny)
 ult_ny    = min_fin_ny > 0 and min_ny >= 960 - min_fin_ny and min_ny < 960
+
+// Días de poco volumen: volumen acumulado desde las 18:00 NY frente a la media de los últimos días a la
+// misma hora (una fila por día y una columna por vela del día)
+vd_tfm   = math.max(1, int(timeframe.in_seconds() / 60))
+vd_cols  = int(math.ceil(1440.0 / vd_tfm))
+var matrix<float> vd_mat = matrix.new<float>(20, 1440, na)
+var int   vd_fila = 0
+var int   vd_nd   = 0
+var float vd_cum  = 0.0
+if nuevo_dia
+    vd_fila := (vd_fila + 1) % vd_dias_n
+    vd_nd   := math.min(vd_nd + 1, vd_dias_n)
+    for c = 0 to vd_cols - 1
+        vd_mat.set(vd_fila, c, na)
+    vd_cum := 0.0
+vd_cum += nz(volume)
+vd_col = math.min(vd_cols - 1, int(((min_ny - 1080 + 1440) % 1440) / vd_tfm))
+vd_mat.set(vd_fila, vd_col, vd_cum)
+float vd_suma = 0.0
+int   vd_cnt  = 0
+for r = 0 to vd_dias_n - 1
+    if r != vd_fila
+        v_ = vd_mat.get(r, vd_col)
+        if not na(v_)
+            vd_suma += v_
+            vd_cnt += 1
+vd_rel  = vd_cnt >= 3 and vd_suma > 0 ? vd_cum / (vd_suma / vd_cnt) : na
+vd_dw   = dayofweek(time + 6 * 3600000, tz)   // día de mercado: la sesión que empieza a las 18:00 NY es del día siguiente
+vd_dia  = (vd_dw == dayofweek.monday and vd_lun) or (vd_dw == dayofweek.tuesday and vd_mar) or (vd_dw == dayofweek.wednesday and vd_mie) or (vd_dw == dayofweek.thursday and vd_jue) or (vd_dw == dayofweek.friday and vd_vie)
+vol_bajo = vd_on and vd_dia and not na(vd_rel) and vd_rel < vd_min
+plot(vd_rel, "Volumen del día (× media a la misma hora)", display=display.data_window)
+bgcolor(vol_bajo ? color.new(color.gray, 88) : na, title="Día de poco volumen (sin operar)")
 
 // Pérdida máxima por día: la propia de TradingView cierra todo y para el día si se llega al límite
 strategy.risk.max_intraday_loss(max_perd_dia > 0 ? max_perd_dia : 1e12, strategy.cash, "Pérdida máxima del día")
@@ -862,12 +904,12 @@ imp_cand_v = imp_cand(false)
 // Impulso muy fuerte: no necesita el bias de H1
 imp_fuerte_c = imp_fuerte > 0 and imp_c and close - imp_ext_c >= imp_fuerte * imp_atr_ref
 imp_fuerte_v = imp_fuerte > 0 and imp_v and imp_ext_v - close >= imp_fuerte * imp_atr_ref
-puede_b = operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not parado_sl and not en_bloq and not tope_dia
+puede_b = operable and cerrada and not vol_bajo and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not parado_sl and not en_bloq and not tope_dia
 // Orden del setup esperando a llenarse: con prioridad, no se pisa con una entrada por FVG
 setup_pend = prio_setup and op_setup and strategy.position_size == 0 and not na(orden_bar)
 puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // Impulsos: con los SL aparte, no les para la regla de SL seguidos (sí su propio límite de SL de impulso)
-puede_i = (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
+puede_i = not vol_bajo and (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
 // El setup: con prioridad tiene su cupo y puede entrar aunque haya una operación de FVG abierta
 puede_s = (prio_setup ? puede_b and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind)
 senal_c = usar_setup and puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
@@ -944,7 +986,7 @@ js_ifvg_c = not na(js_fb_top) and close > js_fb_top
 js_ifvg_v = not na(js_fa_bot) and close < js_fa_bot
 js_conf_c = js_conf == "Sin confirmación" ? not na(js_c_lvl) and close > js_c_lvl : js_conf == "Solo CHoCH" ? choch_alc : js_conf == "Solo iFVG" ? js_ifvg_c : (choch_alc or js_ifvg_c)
 js_conf_v = js_conf == "Sin confirmación" ? not na(js_v_lvl) and close < js_v_lvl : js_conf == "Solo CHoCH" ? choch_baj : js_conf == "Solo iFVG" ? js_ifvg_v : (choch_baj or js_ifvg_v)
-puede_j = usar_js and js_en_h and js_n_hoy < js_max and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not setup_pend and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv
+puede_j = usar_js and not vol_bajo and js_en_h and js_n_hoy < js_max and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not setup_pend and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv
 senal_jc = puede_j and dir_op != "Solo ventas" and not na(js_c_bar) and bar_index - js_c_bar <= js_vent and close > js_c_ext and js_conf_c and (js_ext_max == 0 or js_c_lvl - js_c_ext <= js_ext_max)
 senal_jv = puede_j and dir_op != "Solo compras" and not na(js_v_bar) and bar_index - js_v_bar <= js_vent and close < js_v_ext and js_conf_v and not senal_jc and (js_ext_max == 0 or js_v_ext - js_v_lvl <= js_ext_max)
 // Un FVG que ya se ha cerrado del otro lado deja de valer para el iFVG
@@ -1324,7 +1366,7 @@ else if orb_ini
     orb_h := math.max(orb_h, high)
     orb_l := math.min(orb_l, low)
 orb_vent = min_ny >= 570 + orb_min and min_ny < 570 + orb_hasta
-puede_orb = usar_orb and orb_vent and not orb_hecho and not na(orb_h) and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv and js_ent_bar != bar_index and (orb_vol == 0 or vol_rel >= orb_vol)
+puede_orb = usar_orb and not vol_bajo and orb_vent and not orb_hecho and not na(orb_h) and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv and js_ent_bar != bar_index and (orb_vol == 0 or vol_rel >= orb_vol)
 senal_oc = puede_orb and dir_op != "Solo ventas" and close > orb_h + orb_marg and (not orb_bias or bias_c)
 senal_ov = puede_orb and dir_op != "Solo compras" and close < orb_l - orb_marg and (not orb_bias or bias_v) and not senal_oc
 if senal_oc or senal_ov
