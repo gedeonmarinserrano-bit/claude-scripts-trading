@@ -37,7 +37,7 @@ strategy("Po3 Setup NY (pruebas)", shorttitle="Po3 Pruebas", overlay=true, initi
 // AJUSTES
 // ─────────────────────────────
 g_s        = "Señal"
-usar_setup = input.bool(true, "Entrar en el setup (manipulación + CHoCH)", group=g_s, tooltip="Desmarcado: no se abren operaciones de setup (Setup 4/6, 5/6…). Siguen funcionando las entradas por FVG respetado, impulso y Judas swing.")
+usar_setup = input.bool(false, "Entrar en el setup (manipulación + CHoCH)", group=g_s, tooltip="Desmarcado: no se abren operaciones de setup (Setup 4/6, 5/6…). Siguen funcionando las entradas por FVG respetado, impulso y Judas swing.")
 dir_op     = input.string("Compras y ventas", "Operar", options=["Compras y ventas", "Solo compras", "Solo ventas"], group=g_s)
 horario    = input.string("Todo el horario de mercado", "Horario de las señales", options=["Todo el horario de mercado", "Solo apertura de Nueva York (15:30-17:00 Madrid)"], group=g_s)
 bloq_on    = input.bool(true, "No abrir operaciones de", group=g_s, inline="bloq")
@@ -130,6 +130,7 @@ imp_rot    = input.int(12, "Tiene que romper el alto/bajo de las últimas … ve
 imp_modo   = input.string("Retroceso", "Entrada", options=["Retroceso", "A mercado"], group=g_imp, inline="impent", tooltip="Retroceso: orden límite en el % del impulso que pongas al lado, medido desde su cierre (30 % = poco retroceso, se llena más; 50 % = la mitad, mejor precio pero muchas no se llenan). Si no se llena en las velas de 'Velas para que el precio vuelva a la entrada', se cancela. A mercado: al cierre de la vela del impulso; entra siempre, pero con el SL más lejos.")
 imp_ret    = input.float(30, "%", minval=5, maxval=80, step=5, group=g_imp, inline="impent")
 imp_tp     = input.float(5.75, "TP (R)", minval=0.5, step=0.25, group=g_imp)
+imp_sl_buf = input.float(0.1, "Margen del SL de los impulsos más allá del impulso (× ATR)", minval=0, step=0.05, group=g_imp, tooltip="Distancia extra del SL por detrás del extremo del impulso. Con 0,1 es como antes (el mismo margen que el resto de entradas). Un valor mayor (0,2-0,3) evita que un barrido de pocos puntos saque la operación, a cambio de un SL algo más grande; el TP y el break even, que van en R, también se alejan un poco.")
 imp_bias   = input.bool(false, "Solo a favor del bias de H1", group=g_imp)
 imp_fuerte = input.float(3, "Sin filtro de bias si el impulso recorre al menos … × ATR (0 = no)", minval=0, step=0.25, group=g_imp, tooltip="Un impulso muy fuerte suele ser el propio giro del mercado, y en ese momento el bias de H1 todavía va en contra (ejemplo: la caída del 19 nov a las 16:15). Con un valor, por ejemplo 3, los impulsos que recorran al menos 3 veces el ATR entran aunque el bias de H1 no acompañe. 0 = desactivado: siempre se exige el bias si la casilla de arriba está marcada.")
 imp_estr   = input.bool(false, "Solo a favor de la estructura swing del gráfico", group=g_imp, tooltip="La misma estructura swing que usa el FVG respetado (ajuste 'Velas' de ese apartado): no se compra un impulso alcista si la estructura es bajista ni al revés. Quita muchas rupturas falsas que se dan la vuelta en una o dos velas.")
@@ -144,7 +145,7 @@ imp_max_sl = input.int(3, "Sin más impulsos ese día tras … SL de impulso (0 
 imp_sin_bloq = input.bool(false, "Los impulsos se saltan las franjas bloqueadas (solo usan su propio horario)", group=g_imp, tooltip="Marcado: las franjas de 'No abrir operaciones de' / 'Tampoco de' (apartado Señal) no afectan a los impulsos; solo cuentan sus horarios 1 y 2 de aquí (hora de Madrid). Tampoco se cancela por la franja bloqueada la orden límite de un impulso que esté esperando. El setup y el FVG siguen respetando el bloqueo.")
 
 g_js       = "Entrada Judas swing (apertura de NY)"
-usar_js    = input.bool(false, "Entrar en el Judas swing de la apertura de NY", group=g_js, tooltip="En su horario, el precio barre el alto o el bajo de Asia o de Londres (sesiones ya cerradas) y se da la vuelta. Se entra a mercado cuando se confirma el giro con un CHoCH o con un iFVG (una vela cierra al otro lado del último FVG en contra, aunque no sea una sola vela con fuerza). SL detrás de la última vela de reversa y TP en el POC del día (o pasándolo los puntos que pongas). Como mucho las entradas por día que pongas, cada una con su barrido. Tiene su propio horario: no le afectan las franjas bloqueadas ni los rangos.")
+usar_js    = input.bool(true, "Entrar en el Judas swing de la apertura de NY", group=g_js, tooltip="En su horario, el precio barre el alto o el bajo de Asia o de Londres (sesiones ya cerradas) y se da la vuelta. Se entra a mercado cuando se confirma el giro con un CHoCH o con un iFVG (una vela cierra al otro lado del último FVG en contra, aunque no sea una sola vela con fuerza). SL detrás de la última vela de reversa y TP en el POC del día (o pasándolo los puntos que pongas). Como mucho las entradas por día que pongas, cada una con su barrido. Tiene su propio horario: no le afectan las franjas bloqueadas ni los rangos.")
 js_h       = input.session("0930-1100", "Horario (hora de Nueva York)", group=g_js, tooltip="Hora de Nueva York: 09:30-11:00 NY = 15:30-17:00 Madrid casi todo el año. Va en hora de NY para que siga a la apertura también en las semanas en que EE. UU. y Europa no tienen el mismo horario de verano (finales de marzo y finales de octubre).")
 js_conf    = input.string("CHoCH o iFVG", "Confirmación del giro", options=["CHoCH o iFVG", "Solo CHoCH", "Solo iFVG", "Sin confirmación"], group=g_js, tooltip="Sin confirmación: se entra en cuanto una vela cierra otra vez dentro del nivel barrido (por encima del bajo de Asia/Londres en una compra, por debajo del alto en una venta), aunque sea la misma vela del barrido. Sin esperar CHoCH ni iFVG.")
 js_vent    = input.int(12, "Velas máximas entre el barrido y la confirmación", minval=1, maxval=60, group=g_js)
@@ -164,24 +165,24 @@ js_m1      = input.bool(false, "Confirmación del Judas en M1 (barrido, CHoCH/iF
 js_m1_piv  = input.int(2, "pivotes M1 (velas a cada lado)", minval=1, maxval=10, group=g_js, inline="jsm1")
 
 g_orb      = "Entrada ORB (rango de apertura de NY)"
-usar_orb   = input.bool(false, "Entrar en la ruptura del rango de apertura de NY (ORB)", group=g_orb, tooltip="Rango de apertura: máximo y mínimo de las primeras velas de NY desde las 09:30 NY (15:30 Madrid casi todo el año). Cuando una vela cierra por encima del máximo (compra) o por debajo del mínimo (venta), se entra a mercado. Una sola entrada ORB al día. Tiene su propio horario: no le afectan las franjas sin operar ni los rangos; sí el tope de fondeo, la pérdida máxima y el cupo diario.")
-orb_min    = input.int(15, "Minutos del rango de apertura (desde las 09:30 NY)", minval=5, maxval=60, step=5, group=g_orb)
-orb_hasta  = input.int(120, "Se puede entrar hasta … minutos después de las 09:30 NY", minval=15, maxval=390, step=15, group=g_orb, tooltip="Por defecto hasta las 11:30 NY (17:30 Madrid). Si el precio rompe más tarde, ese día no hay ORB.")
+usar_orb   = input.bool(true, "Entrar en la ruptura del rango de apertura de NY (ORB)", group=g_orb, tooltip="Rango de apertura: máximo y mínimo de las primeras velas de NY desde las 09:30 NY (15:30 Madrid casi todo el año). Cuando una vela cierra por encima del máximo (compra) o por debajo del mínimo (venta), se entra a mercado. Una sola entrada ORB al día. Tiene su propio horario: no le afectan las franjas sin operar ni los rangos; sí el tope de fondeo, la pérdida máxima y el cupo diario.")
+orb_min    = input.int(30, "Minutos del rango de apertura (desde las 09:30 NY)", minval=5, maxval=60, step=5, group=g_orb)
+orb_hasta  = input.int(75, "Se puede entrar hasta … minutos después de las 09:30 NY", minval=15, maxval=390, step=15, group=g_orb, tooltip="Por defecto hasta las 11:30 NY (17:30 Madrid). Si el precio rompe más tarde, ese día no hay ORB.")
 orb_marg   = input.float(0, "Cierre fuera del rango al menos … puntos", minval=0, step=5, group=g_orb, tooltip="En el MNQ 1 punto = 2 $. Con 0 basta con cerrar fuera del rango de apertura.")
 orb_sl     = input.string("Mitad del rango", "SL", options=["Mitad del rango", "Extremo contrario del rango"], group=g_orb)
 orb_sl_max = input.float(150, "SL máximo (puntos, 0 = sin límite)", minval=0, step=10, group=g_orb, tooltip="Si el rango de apertura es tan grande que el SL queda más lejos, ese día no hay ORB.")
 orb_tp     = input.float(4, "TP (R)", minval=0.5, step=0.25, group=g_orb)
 orb_trail  = input.bool(true, "Trailing: a partir de", group=g_orb, inline="orbtr", tooltip="Cuando la operación ha ido ganando las R de 'a partir de', el SL sigue al máximo alcanzado (mínimo en ventas) a la distancia de 'a … R'. Pensado para los días de tendencia tras la apertura. En real lo ejecuta TradingView con el cierre (flatten) de CrossTrade, como el trailing de los impulsos.")
 orb_tr_ini = input.float(1.5, "R", minval=0.25, step=0.25, group=g_orb, inline="orbtr")
-orb_tr_dis = input.float(1, "a … R del máximo", minval=0.25, step=0.25, group=g_orb, inline="orbtr")
+orb_tr_dis = input.float(0.25, "a … R del máximo", minval=0.25, step=0.25, group=g_orb, inline="orbtr")
 orb_bias   = input.bool(false, "Solo a favor del bias de H1", group=g_orb)
 orb_vol    = input.float(0, "Volumen mínimo de la vela de ruptura (× media de 20 velas, 0 = no mirar)", minval=0, step=0.1, group=g_orb)
 
 g_vd       = "Días de poco volumen"
-vd_on      = input.bool(false, "No abrir operaciones si el volumen del día va bajo", group=g_vd, tooltip="Compara el volumen acumulado del día de mercado (desde las 18:00 NY) con la media de los últimos días a la misma hora. Si va por debajo del mínimo, en los días marcados no se abre ninguna operación nueva (setup, FVG, impulsos, Judas ni ORB). Las operaciones abiertas siguen con su gestión. Pensado para días flojos como los de diciembre.")
+vd_on      = input.bool(true, "No abrir operaciones si el volumen del día va bajo", group=g_vd, tooltip="Compara el volumen acumulado del día de mercado (desde las 18:00 NY) con la media de los últimos días a la misma hora. Si va por debajo del mínimo, en los días marcados no se abre ninguna operación nueva (setup, FVG, impulsos, Judas ni ORB). Las operaciones abiertas siguen con su gestión. Pensado para días flojos como los de diciembre.")
 vd_min     = input.float(0.7, "Volumen mínimo (× media a la misma hora)", minval=0.1, maxval=2, step=0.05, group=g_vd)
-vd_dias_n  = input.int(10, "Días para la media", minval=3, maxval=20, group=g_vd)
-vd_lun     = input.bool(true, "Lunes", group=g_vd, inline="vdd")
+vd_dias_n  = input.int(15, "Días para la media", minval=3, maxval=20, group=g_vd)
+vd_lun     = input.bool(false, "Lunes", group=g_vd, inline="vdd")
 vd_mar     = input.bool(true, "Martes", group=g_vd, inline="vdd")
 vd_mie     = input.bool(false, "Miércoles", group=g_vd, inline="vdd")
 vd_jue     = input.bool(false, "Jueves", group=g_vd, inline="vdd")
@@ -1342,7 +1343,7 @@ if senal_fv
 if senal_ic
     a_merc = imp_modo == "A mercado"
     ent = a_merc ? close : math.round_to_mintick(close - imp_ret / 100 * (close - imp_ext_c))
-    sl = imp_ext_c - sl_buf * atr
+    sl = imp_ext_c - imp_sl_buf * atr
     riesgo = ent - sl
     if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
         tp = tope_tp(true, ent, ent + imp_tp * riesgo)
@@ -1367,7 +1368,7 @@ if senal_ic
 if senal_iv
     a_merc = imp_modo == "A mercado"
     ent = a_merc ? close : math.round_to_mintick(close + imp_ret / 100 * (imp_ext_v - close))
-    sl = imp_ext_v + sl_buf * atr
+    sl = imp_ext_v + imp_sl_buf * atr
     riesgo = sl - ent
     if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
         tp = tope_tp(false, ent, ent - imp_tp * riesgo)
