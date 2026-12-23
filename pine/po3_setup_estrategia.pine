@@ -535,10 +535,10 @@ if (ver_poc or usar_js) and timeframe.isintraday
         poc_max := 0.0
         poc_px := na
         poc_ini := bar_index
-    b0 = int(math.floor(low / paso))
-    b1 = int(math.floor(high / paso))
-    v = volume / (b1 - b0 + 1)
-    for b = b0 to b1
+    pb0 = int(math.floor(low / paso))
+    pb1 = int(math.floor(high / paso))
+    v = volume / (pb1 - pb0 + 1)
+    for b = pb0 to pb1
         nv = nz(poc_vol.get(b)) + v
         poc_vol.put(b, nv)
         if nv > poc_max
@@ -655,6 +655,7 @@ if senal_fc
         tp_nom := tp_f != tp ? "tope del día" : tp_nom
         tp := tp_f
         rr = (tp - ent) / riesgo
+        strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
         strategy.entry("Compra", strategy.long, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(true, sl, tp))
         strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
@@ -682,6 +683,7 @@ if senal_fv
         tp_nom := tp_f != tp ? "tope del día" : tp_nom
         tp := tp_f
         rr = (ent - tp) / riesgo
+        strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
         strategy.entry("Venta", strategy.short, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(false, sl, tp))
         strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
@@ -707,6 +709,7 @@ if senal_ic
     if riesgo > 0 and cabe_riesgo(riesgo)
         tp = tope_tp(true, ent, ent + imp_tp * riesgo)
         rr = (tp - ent) / riesgo
+        strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
         strategy.entry("Compra", strategy.long, limit=a_merc ? na : ent, comment="Impulso" + vol_txt, alert_message=ct_entrada(true, sl, tp))
         strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
@@ -730,6 +733,7 @@ if senal_iv
     if riesgo > 0 and cabe_riesgo(riesgo)
         tp = tope_tp(false, ent, ent - imp_tp * riesgo)
         rr = (ent - tp) / riesgo
+        strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
         strategy.entry("Venta", strategy.short, limit=a_merc ? na : ent, comment="Impulso" + vol_txt, alert_message=ct_entrada(false, sl, tp))
         strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
@@ -779,6 +783,7 @@ if senal_jc
     if js_sl_ok_c and js_poc_ok_c and cabe_riesgo(riesgo)
         tp = tope_tp(true, ent, js_tp_c)
         rr = (tp - ent) / riesgo
+        strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
         strategy.entry("Compra", strategy.long, comment="Judas" + vol_txt, alert_message=ct_entrada(true, sl, tp))
         strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
@@ -803,6 +808,7 @@ if senal_jv
     if js_sl_ok_v and js_poc_ok_v and cabe_riesgo(riesgo)
         tp = tope_tp(false, ent, js_tp_v)
         rr = (ent - tp) / riesgo
+        strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
         strategy.entry("Venta", strategy.short, comment="Judas" + vol_txt, alert_message=ct_entrada(false, sl, tp))
         strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
@@ -858,9 +864,11 @@ if senal_oc or senal_ov
         tp = tope_tp(largo, ent, largo ? ent + orb_tp * riesgo : ent - orb_tp * riesgo)
         rr = math.abs(tp - ent) / riesgo
         if largo
+            strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
             strategy.entry("Compra", strategy.long, comment="ORB" + vol_txt, alert_message=ct_entrada(true, sl, tp))
             strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         else
+            strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
             strategy.entry("Venta", strategy.short, comment="ORB" + vol_txt, alert_message=ct_entrada(false, sl, tp))
             strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
