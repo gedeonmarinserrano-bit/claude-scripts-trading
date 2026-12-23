@@ -1,34 +1,9 @@
 // PO3
-// Señal de confluencia de la estrategia Bias + PO3 en la apertura de Nueva York, como estrategia de
-// TradingView para poder medirla en el Probador de estrategias. Es un script aparte: no depende del
-// indicador "Po3 + CHoCH PRO" ni lo modifica.
-//
-// Compra (la venta es el espejo):
-//   1. Bias: H1 alcista y H4 que no vaya en contra.
-//   2. Horario: por defecto todo el horario de mercado; opcionalmente solo la apertura de Nueva York
-//      (09:30-11:00 NY = 15:30-17:00 Madrid).
-//   3. Manipulación: barrido de un bajo relevante (día anterior, semana anterior, Asia, Londres o
-//      Nueva York ya cerradas, bajos iguales, último bajo de H1 o H4) o toque del 50 % de un FVG
-//      alcista de M15 o H1. Las sesiones son las mismas que en el indicador (Asia 18:00-02:00,
-//      Londres 02:00-09:30 y Nueva York 09:30-16:00, hora de Nueva York).
-//   4. Confirmación: CHoCH alcista después de la manipulación que no falla en la vela siguiente.
-//   5. Filtros: precio en descuento y rango del día por debajo del ATR diario (y opcionalmente del
-//      movimiento esperado VIX/16).
-//   Nunca se opera dentro de un rango (caja lateral recordada o Choppiness alto): ni señales ni órdenes
-//   pendientes; solo se vuelve a operar cuando una vela cierra fuera de la caja con margen.
-//   6. Punto extra: SMT alcista con MES (o el índice que se elija).
-// Entrada en el FVG que deja el impulso (orden límite), SL bajo el mínimo de la manipulación y TP en la
-// siguiente liquidez por arriba con un riesgo/beneficio mínimo. Todo se calcula con velas cerradas.
-// Segunda entrada (opcional): FVG respetado. Cuando el precio vuelve a un FVG del gráfico por primera
-// vez, mete la mecha dentro y la vela cierra fuera, a favor del FVG, se entra a mercado con el SL bajo
-// el FVG (compra) o sobre él (venta) y el TP en la siguiente liquidez. Solo a favor de la estructura swing
-// del gráfico (opcional). Respeta el bias de H1, los rangos
-// y los límites de riesgo igual que el setup.
-// Franja sin operar (por defecto 12:00-16:00 Madrid = 06:00-10:00 NY), con botón para quitarla.
-// Tras 3 SL seguidos en el mismo día no se opera más hasta el día siguiente (se puede desactivar).
-// Riesgo diario: ninguna operación queda abierta al terminar la sesión de Nueva York (16:00 NY = 22:00
-// Madrid) y la pérdida del día no puede pasar de 300 $ (no se abre una operación cuyo SL la haría pasar
-// del límite y, si se llega a él, se cierra todo y no se opera más ese día).
+// Estrategia para MNQ en M5 con cuatro entradas: FVG respetado, impulso, Judas swing de la apertura
+// de NY y ORB (ruptura del rango de apertura de NY). Automatizada con CrossTrade (Tradovate).
+// TP de los FVG en la siguiente liquidez (día anterior, sesiones, semana, H1/H4, altos/bajos iguales).
+// Riesgo: franjas sin operar, rangos, pérdida máxima diaria, SL seguidos, tope de fondeo, contador de la
+// evaluación, días de poco volumen y nada abierto al cierre de NY (16:00 NY = 22:00 Madrid).
 
 //@version=6
 strategy("PO3", shorttitle="PO3", overlay=true, initial_capital=10000, default_qty_type=strategy.fixed, default_qty_value=1, commission_type=strategy.commission.cash_per_contract, commission_value=0.85, slippage=1, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false, max_labels_count=500, max_lines_count=500)
@@ -37,9 +12,7 @@ strategy("PO3", shorttitle="PO3", overlay=true, initial_capital=10000, default_q
 // AJUSTES
 // ─────────────────────────────
 g_s        = "Señal"
-usar_setup = input.bool(false, "Entrar en el setup (manipulación + CHoCH)", group=g_s, tooltip="Desmarcado: no se abren operaciones de setup (Setup 4/6, 5/6…). Siguen funcionando las entradas por FVG respetado, impulso y Judas swing.")
 dir_op     = input.string("Compras y ventas", "Operar", options=["Compras y ventas", "Solo compras", "Solo ventas"], group=g_s)
-horario    = input.string("Todo el horario de mercado", "Horario de las señales", options=["Todo el horario de mercado", "Solo apertura de Nueva York (15:30-17:00 Madrid)"], group=g_s)
 bloq_on    = input.bool(true, "No abrir operaciones de", group=g_s, inline="bloq")
 bloq_h     = input.session("0600-1000", "", group=g_s, inline="bloq", tooltip="Hora de Nueva York. Por defecto 06:00-10:00 NY = 12:00-16:00 Madrid: mediodía de Londres, datos de las 14:30 y primera media hora de NY. En la prueba de 130 operaciones esa franja perdió 1.091 $ en 26 operaciones. Las operaciones ya abiertas siguen con su gestión; las órdenes pendientes se cancelan.")
 bloq2_on   = input.bool(true, "Tampoco de", group=g_s, inline="bloq2")
@@ -48,25 +21,17 @@ bloq3_on   = input.bool(true, "Tampoco de", group=g_s, inline="bloq3")
 bloq3_h    = input.session("0200-0300", "", group=g_s, inline="bloq3", tooltip="Hora de Nueva York. 02:00-03:00 NY = 08:00-09:00 Madrid: en la prueba perdió 165 $ en 10 operaciones (40 % de acierto).")
 bloq4_on   = input.bool(false, "Tampoco de", group=g_s, inline="bloq4")
 bloq4_h    = input.session("1800-1900", "", group=g_s, inline="bloq4", tooltip="Hora de Nueva York. 18:00-19:00 NY = 00:00-01:00 Madrid, apertura de Asia: en la prueba perdió 240 $ en 5 operaciones. Ojo: durante las semanas de cambio de hora de marzo y octubre-noviembre la diferencia con Madrid es de 5 horas, no 6.")
-punt_min   = input.int(4, "Puntuación mínima (de 6)", minval=4, maxval=6, group=g_s, tooltip="Bias, horario, manipulación y CHoCH son siempre obligatorios (4 puntos; con todo el horario de mercado, el horario se cumple siempre). Los filtros y la SMT suman uno cada uno. Dentro de un rango nunca hay señal.")
 piv_len    = input.int(5, "Sensibilidad de los pivotes (velas a cada lado)", minval=2, maxval=10, group=g_s)
-vent_manip = input.int(50, "Velas máximas entre la manipulación y el CHoCH", minval=3, maxval=60, group=g_s)
-min_rr     = input.float(1.5, "Riesgo/beneficio mínimo", minval=0.5, step=0.1, group=g_s)
-sl_buf     = input.float(0.1, "Margen del SL más allá de la manipulación (× ATR)", minval=0, step=0.05, group=g_s)
+min_rr     = input.float(1.5, "Riesgo/beneficio mínimo hasta la liquidez del TP (FVG)", minval=0.5, step=0.1, group=g_s)
+sl_buf     = input.float(0.1, "Margen del SL (× ATR)", minval=0, step=0.05, group=g_s)
 vence_lim  = input.int(5, "Velas para que el precio vuelva a la entrada (si no, se cancela)", minval=1, maxval=50, group=g_s)
-max_dia    = input.int(10, "Máx. operaciones por día", minval=1, maxval=30, group=g_s, tooltip="Con 'Prioridad al setup' activada, este máximo es solo para las entradas por FVG respetado; el setup tiene su propio cupo.")
-prio_setup = input.bool(false, "Prioridad al setup", group=g_s, inline="prio", tooltip="El setup tiene su propio cupo diario (las entradas por FVG no se lo quitan) y, si cuando salta un setup hay abierta una operación de FVG, esta se cierra ('Cede al setup') y se entra en el setup. Mientras una orden del setup espera a llenarse no se abren entradas por FVG.")
-max_dia_setup = input.int(4, "Setups por día", minval=1, maxval=30, group=g_s, inline="prio")
+max_dia    = input.int(10, "Máx. operaciones por día", minval=1, maxval=30, group=g_s)
 
 // Gestión del riesgo: limitar las pérdidas grandes
 g_rg       = "Gestión del riesgo"
-max_sl_atr = input.float(0, "SL máximo (× ATR): si el SL queda más lejos no se opera (0 = sin límite)", minval=0, step=0.25, group=g_rg)
-max_sl_pts = input.float(0, "SL máximo en puntos (0 = sin límite)", minval=0, step=1, group=g_rg)
 tp_max_r   = input.float(3, "TP máximo (R): si la liquidez está más lejos, el TP se pone aquí (0 = sin límite)", minval=0, step=0.5, group=g_rg)
-be_r       = input.float(1.0, "Mover el SL a la entrada (break even) al ir ganando … R (0 = no)", minval=0, step=0.25, group=g_rg, tooltip="Para las entradas por FVG respetado. El setup tiene su propio valor justo debajo.")
-be_setup   = input.float(0.5, "Break even del setup (R, 0 = no)", minval=0, step=0.1, group=g_rg, tooltip="El SL del setup va detrás del extremo de la manipulación y suele ser más ancho, así que muchas operaciones que acaban en SL llegan antes a ir ganando 0,5-0,8R. Con un valor menor que 1 (por ejemplo 0,7) el SL pasa antes a la entrada.")
+be_r       = input.float(1.0, "Mover el SL a la entrada (break even) al ir ganando … R (0 = no)", minval=0, step=0.25, group=g_rg)
 be_ticks   = input.int(20, "Break even con beneficio (ticks por encima de la entrada, 0 = en la entrada)", minval=0, maxval=40, group=g_rg, tooltip="Al pasar a break even el SL no se pone justo en la entrada sino unos ticks a favor, para cubrir comisión y deslizamiento y cerrar con una pequeña ganancia. En el MNQ 1 tick = 0,25 puntos = 0,50 $; 8 ticks = 2 puntos = 4 $. Las operaciones que hoy salen en BE con -1,5 $ pasarían a ser pequeñas ganadoras.")
-max_velas_op = input.int(0, "Cerrar la operación tras … velas abierta (0 = no)", minval=0, maxval=500, group=g_rg)
 cerrar_ses = input.bool(true, "No dejar nada abierto al terminar la sesión de Nueva York (16:00 NY = 22:00 Madrid)", group=g_rg, tooltip="En la última vela antes de las 16:00 NY se cierra la operación abierta y se cancela la orden pendiente. Esa vela ya no da señales.")
 min_fin_ny = input.int(30, "No abrir operaciones en los últimos … minutos de NY (0 = no)", minval=0, maxval=120, group=g_rg, tooltip="Por defecto, de 15:30 a 16:00 NY (21:30-22:00 Madrid) no se abren operaciones nuevas: no les da tiempo a desarrollarse y se cierran solas al final de la sesión.")
 parar_sl   = input.bool(true, "Dejar de operar hasta el día siguiente tras varios SL seguidos", group=g_rg, inline="psl")
@@ -79,13 +44,6 @@ ev_act     = input.float(0, "Saldo actual", step=10, group=g_rg, inline="ev")
 ev_obj     = input.float(1250, "Objetivo", step=10, group=g_rg, inline="ev")
 ev_desde   = input.time(timestamp("2026-12-23 00:00"), "Saldo apuntado el (fecha y hora)", group=g_rg)
 
-g_f        = "Filtros (suman un punto si se cumplen todos los activados)"
-usar_h4    = input.bool(true, "H4 no puede ir en contra", group=g_f)
-usar_desc  = input.bool(true, "Comprar en descuento y vender en premium", group=g_f)
-usar_atr   = input.bool(true, "El rango de hoy no ha pasado el ATR diario", group=g_f)
-usar_vix   = input.bool(true, "El rango de hoy no ha pasado el movimiento esperado (VIX / 16)", group=g_f)
-vix_sym    = input.symbol("CBOE:VIX", "Índice de volatilidad (para el Nasdaq también vale CBOE:VXN)", group=g_f)
-
 g_r        = "Rangos"
 usar_rango  = input.bool(true, "No operar dentro de un rango", group=g_r, tooltip="Activado: dentro de un rango no hay señales y se cancelan las órdenes pendientes. Desactivado: los rangos no se tienen en cuenta.")
 rango_velas = input.int(30, "Velas que se miran para detectar el rango", minval=10, maxval=200, group=g_r)
@@ -94,38 +52,25 @@ rango_rot   = input.int(4, "Y el precio cruza su mitad al menos (veces)", minval
 rango_marg  = input.float(0.5, "Para salir del rango hay que cerrar fuera de la caja al menos (× ATR)", minval=0, step=0.25, group=g_r, tooltip="Una vez detectado, el rango se recuerda (su caja crece si el precio sigue lateral) y no se opera hasta que una vela cierra fuera de la caja con este margen. Así no se entra en las falsas rupturas del borde.")
 usar_chop   = input.bool(true, "También es rango si el Choppiness Index pasa del límite", group=g_r, inline="chop")
 chop_lim    = input.float(61.8, "", minval=40, maxval=80, step=0.1, group=g_r, inline="chop", tooltip="Choppiness Index de 14 velas: por encima de 61,8 el mercado va lateral; por debajo de 38,2 tiene tendencia.")
-usar_rq     = input.bool(false, "No operar las entradas de FVG ni los impulsos dentro del rango del indicador", group=g_r, tooltip="Usa el mismo detector de rangos que dibuja el indicador (la caja de puntos 'RANGE … BARS', Auto Range Detector de QuantAlgo con sus mismos valores). Mientras la caja está activa no se abren entradas por FVG respetado ni impulsos; al romperse se vuelve a operar. El Judas no se ve afectado. Ojo: el indicador alarga la caja hacia atrás al detectarla; la estrategia solo puede saberlo desde que se detecta.")
-rq_setup    = input.bool(false, "Aplicarlo también al setup", group=g_r, tooltip="Desactivado por defecto: el setup ya tiene su propia confirmación (manipulación + CHoCH) y este detector lo bloquearía muchas veces.")
-rq_base     = input.int(20, "Velas mínimas para buscar un rango (igual que en el indicador)", minval=8, maxval=100, group=g_r)
-rq_toques   = input.int(2, "Toques mínimos en cada borde del rango (igual que en el indicador)", minval=1, maxval=10, group=g_r)
-rq_min      = input.int(10, "Duración mínima del rango en velas (igual que en el indicador)", minval=2, maxval=200, group=g_r)
 
-g_m        = "Manipulación válida"
-usar_pd    = input.bool(true, "Barrido del alto/bajo del día anterior", group=g_m)
-usar_ses   = input.bool(true, "Barrido del alto/bajo de Asia, Londres y Nueva York (sesión ya cerrada)", group=g_m)
-usar_sem   = input.bool(true, "Barrido del alto/bajo de la semana anterior", group=g_m)
-usar_htf   = input.bool(true, "Barrido del último alto/bajo relevante de H1 y H4", group=g_m)
+g_m        = "Sesiones"
 // Mismas sesiones que el indicador (hora de Nueva York, seguidas, sin huecos)
 ses_asia_h = input.session("1800-0200", "Sesión de Asia (hora de Nueva York)", group=g_m)
 ses_lon_h  = input.session("0200-0930", "Sesión de Londres (hora de Nueva York)", group=g_m)
 ses_ny_h   = input.session("0930-1600", "Sesión de Nueva York (hora de Nueva York)", group=g_m)
-usar_eq    = input.bool(true, "Barrido de altos/bajos iguales (EQH / EQL)", group=g_m)
-usar_fvg50 = input.bool(true, "Toque del 50 % de un FVG de M15 o H1", group=g_m)
 
 g_fr       = "Entrada por FVG respetado"
 usar_fr    = input.bool(true, "Entrar cuando un FVG se respeta", group=g_fr, tooltip="Primer regreso del precio a un FVG del gráfico: la mecha entra en el hueco y la vela cierra fuera, a favor del FVG (sin cerrar dentro ni al otro lado). Entrada a mercado, SL al otro lado del FVG y TP en la siguiente liquidez.")
-fr_bias    = input.bool(false, "Solo a favor del bias de H1 (y que H4 no vaya en contra)", group=g_fr)
 fr_estr    = input.bool(true, "Solo a favor de la estructura swing del gráfico", group=g_fr, inline="estr", tooltip="El bias de H1 tarda en girar. Si en el gráfico el precio ya ha roto un alto de swing (estructura alcista), no se vende en FVG bajistas aunque H1 siga bajista, y al revés con las compras. Se usan pivotes swing (por defecto 10 velas a cada lado), no los internos, para que un pequeño retroceso no cambie la estructura.")
 estr_len   = input.int(10, "Velas", minval=3, maxval=30, group=g_fr, inline="estr")
 fr_min_atr = input.float(0.3, "Tamaño mínimo del FVG (× ATR)", minval=0, step=0.05, group=g_fr)
-fr_h_on    = input.bool(true, "Solo en este horario (hora de Madrid)", group=g_fr, inline="frh", tooltip="Horario propio para las entradas por FVG respetado. En el backtest de M5 (12 oct-2 dic) los FVG entre las 00:00 y las 06:00 de Madrid (sesión asiática) perdieron: 19 operaciones, -205,5 $, 11 SL. No afecta al setup ni a los impulsos. Las franjas 'No abrir operaciones de' siguen valiendo.")
+fr_h_on    = input.bool(true, "Solo en este horario (hora de Madrid)", group=g_fr, inline="frh", tooltip="Horario propio para las entradas por FVG respetado. En el backtest de M5 (12 oct-2 dic) los FVG entre las 00:00 y las 06:00 de Madrid (sesión asiática) perdieron: 19 operaciones, -205,5 $, 11 SL. No afecta a los impulsos. Las franjas 'No abrir operaciones de' siguen valiendo.")
 fr_h       = input.session("0600-2200", "", group=g_fr, inline="frh")
 fr_vida    = input.int(18, "El FVG deja de valer tras … velas", minval=5, maxval=500, group=g_fr)
-fr_conf    = input.bool(false, "Esperar una vela de confirmación", group=g_fr, tooltip="No se entra en la vela que respeta el FVG sino en la siguiente, y solo si esta cierra a favor (por encima del cierre anterior en compras, por debajo en ventas) sin volver a meterse en el FVG. Filtra las entradas que se dan la vuelta al momento y saltan el SL en la misma vela o en la siguiente.")
 fr_vol_min = input.float(0.65, "Volumen mínimo de la vela de entrada (× media de 20 velas, 0 = no mirar)", minval=0, step=0.05, group=g_fr, tooltip="En la prueba de M5 (5 oct-27 nov) los FVG respetados con la vela de entrada por debajo de 0,65 veces el volumen medio (V0.5-V0.6 en la lista de operaciones) dieron 11 operaciones, 7 SL y -472 $. Con volumen bajo el rechazo del FVG no tiene fuerza. El número V de cada entrada en la lista de operaciones es este mismo volumen relativo.")
 
 g_imp      = "Entrada por impulso (subidas y bajadas bruscas)"
-usar_imp   = input.bool(true, "Entrar en los impulsos", group=g_imp, tooltip="Movimientos bruscos que no son tendencia: una o pocas velas grandes, todas del mismo color, que recorren mucho más que el ATR, cierran cerca de su extremo, con volumen alto y rompiendo el alto o bajo de las últimas velas. Se entra a favor del impulso (por defecto en el retroceso al 50 %), con el SL al otro lado del impulso y el TP a un número fijo de R. No hace falta bias, manipulación ni estructura; sí se respetan las franjas sin operar, los rangos, la pérdida máxima, los SL seguidos y el cupo diario (el mismo que las entradas por FVG).")
+usar_imp   = input.bool(true, "Entrar en los impulsos", group=g_imp, tooltip="Movimientos bruscos que no son tendencia: una o pocas velas grandes, todas del mismo color, que recorren mucho más que el ATR, cierran cerca de su extremo, con volumen alto y rompiendo el alto o bajo de las últimas velas. Se entra a favor del impulso (por defecto en el retroceso al 50 %), con el SL al otro lado del impulso y el TP a un número fijo de R. No hace falta estructura; sí se respetan las franjas sin operar, los rangos, la pérdida máxima, los SL seguidos y el cupo diario (el mismo que las entradas por FVG).")
 imp_n      = input.int(2, "Velas que forman el impulso (como máximo)", minval=1, maxval=4, group=g_imp)
 imp_atr    = input.float(1.5, "Recorrido mínimo del impulso (× ATR)", minval=1, step=0.25, group=g_imp)
 imp_cierre = input.float(0.3, "La última vela cierra en su … final (0,3 = en el 30 % más cercano al extremo)", minval=0.1, maxval=0.5, step=0.05, group=g_imp)
@@ -134,8 +79,6 @@ imp_rot    = input.int(12, "Tiene que romper el alto/bajo de las últimas … ve
 imp_modo   = input.string("Retroceso", "Entrada", options=["Retroceso", "A mercado"], group=g_imp, inline="impent", tooltip="Retroceso: orden límite en el % del impulso que pongas al lado, medido desde su cierre (30 % = poco retroceso, se llena más; 50 % = la mitad, mejor precio pero muchas no se llenan). Si no se llena en las velas de 'Velas para que el precio vuelva a la entrada', se cancela. A mercado: al cierre de la vela del impulso; entra siempre, pero con el SL más lejos.")
 imp_ret    = input.float(30, "%", minval=5, maxval=80, step=5, group=g_imp, inline="impent")
 imp_tp     = input.float(5.75, "TP (R)", minval=0.5, step=0.25, group=g_imp)
-imp_bias   = input.bool(false, "Solo a favor del bias de H1", group=g_imp)
-imp_fuerte = input.float(3, "Sin filtro de bias si el impulso recorre al menos … × ATR (0 = no)", minval=0, step=0.25, group=g_imp, tooltip="Un impulso muy fuerte suele ser el propio giro del mercado, y en ese momento el bias de H1 todavía va en contra (ejemplo: la caída del 19 nov a las 16:15). Con un valor, por ejemplo 3, los impulsos que recorran al menos 3 veces el ATR entran aunque el bias de H1 no acompañe. 0 = desactivado: siempre se exige el bias si la casilla de arriba está marcada.")
 imp_estr   = input.bool(false, "Solo a favor de la estructura swing del gráfico", group=g_imp, tooltip="La misma estructura swing que usa el FVG respetado (ajuste 'Velas' de ese apartado): no se compra un impulso alcista si la estructura es bajista ni al revés. Quita muchas rupturas falsas que se dan la vuelta en una o dos velas.")
 imp_h_on   = input.bool(true, "Solo en estos horarios", group=g_imp, tooltip="En la prueba de M5 (oct-nov) los impulsos de 03:00-08:00 y 15:00-19:00 de Madrid dieron casi todo el beneficio con pocos SL; los de 00:00-03:00 y 08:00-12:00 acumularon la mayoría de los SL. El horario 1 va en hora de Madrid (sesión de Londres) y el 2 en hora de Nueva York (14:00-18:30 Madrid casi todo el año), para que cada uno siga a su sesión cuando cambia la hora.")
 imp_h1     = input.session("0200-0800", "Horario 1 (Madrid)", group=g_imp, inline="imph")
@@ -152,12 +95,11 @@ js_h       = input.session("0930-1100", "Horario (hora de Nueva York)", group=g_
 js_conf    = input.string("CHoCH o iFVG", "Confirmación del giro", options=["CHoCH o iFVG", "Solo CHoCH", "Solo iFVG", "Sin confirmación"], group=g_js, tooltip="Sin confirmación: se entra en cuanto una vela cierra otra vez dentro del nivel barrido (por encima del bajo de Asia/Londres en una compra, por debajo del alto en una venta), aunque sea la misma vela del barrido. Sin esperar CHoCH ni iFVG.")
 js_vent    = input.int(12, "Velas máximas entre el barrido y la confirmación", minval=1, maxval=60, group=g_js)
 js_max     = input.int(1, "Judas por día (máximo)", minval=1, maxval=10, group=g_js, tooltip="Tras una entrada Judas hace falta un barrido nuevo del alto o bajo de Asia/Londres para la siguiente.")
-js_sl      = input.string("Última vela de reversa", "SL detrás de", options=["Última vela de reversa", "Extremo del barrido"], group=g_js, tooltip="Última vela de reversa: en una compra, la última vela bajista antes de la entrada (en una venta, la última alcista); el SL va por debajo de su bajo (por encima de su alto) con el margen del SL del setup.")
+js_sl      = input.string("Última vela de reversa", "SL detrás de", options=["Última vela de reversa", "Extremo del barrido"], group=g_js, tooltip="Última vela de reversa: en una compra, la última vela bajista antes de la entrada (en una venta, la última alcista); el SL va por debajo de su bajo (por encima de su alto) con el margen del SL.")
 js_tp_pts  = input.float(65, "El TP pasa el POC en … puntos (0 = TP justo en el POC)", minval=0, step=5, group=g_js, tooltip="En una compra el TP va este número de puntos por encima del POC; en una venta, por debajo. En el MNQ 1 punto = 2 $ por contrato.")
 js_min_rr  = input.float(0.5, "Riesgo/beneficio mínimo hasta el TP", minval=0.3, step=0.1, group=g_js, tooltip="Si el POC está al otro lado de la entrada o demasiado cerca para este riesgo/beneficio, no se entra.")
 js_sl_max  = input.float(130, "SL máximo del Judas (puntos, 0 = sin límite)", minval=0, step=10, group=g_js, tooltip="Si el SL queda más lejos de la entrada que estos puntos, no se entra. Evita los Judas con SL enorme y TP corto que deja pasar un riesgo/beneficio mínimo bajo (por ejemplo, el del 16/11: SL de unos 177 puntos, −355 $). En el MNQ 1 punto = 2 $.")
 js_ext_max = input.float(300, "No entrar si el barrido se ha alejado del nivel más de … puntos (0 = sin límite)", minval=0, step=10, group=g_js, tooltip="Si después de pasar el alto o el bajo de Asia/Londres el precio sigue más de estos puntos en esa dirección, ya no es un Judas (una falsa ruptura) sino una continuación, y no se entra en contra. En el MNQ 1 punto = 2 $.")
-js_diag    = input.bool(false, "Marcar los barridos y por qué no entra", group=g_js, tooltip="Etiqueta morada pequeña en el primer barrido del día de Asia/Londres dentro del horario (◆ barrido) y etiqueta gris con el motivo cuando hay barrido pero no se entra: sin confirmación, operación abierta, otra entrada en la misma vela, POC al otro lado, RR bajo, SL grande, tope o pérdida diaria, ya hubo Judas hoy…")
 
 g_orb      = "Entrada ORB (rango de apertura de NY)"
 usar_orb   = input.bool(true, "Entrar en la ruptura del rango de apertura de NY (ORB)", group=g_orb, tooltip="Rango de apertura: máximo y mínimo de las primeras velas de NY desde las 09:30 NY (15:30 Madrid casi todo el año). Cuando una vela cierra por encima del máximo (compra) o por debajo del mínimo (venta), se entra a mercado. Una sola entrada ORB al día. Tiene su propio horario: no le afectan las franjas sin operar ni los rangos; sí el tope de fondeo, la pérdida máxima y el cupo diario.")
@@ -170,11 +112,10 @@ orb_tp     = input.float(4, "TP (R)", minval=0.5, step=0.25, group=g_orb)
 orb_trail  = input.bool(true, "Trailing: a partir de", group=g_orb, inline="orbtr", tooltip="Cuando la operación ha ido ganando las R de 'a partir de', el SL sigue al máximo alcanzado (mínimo en ventas) a la distancia de 'a … R'. Pensado para los días de tendencia tras la apertura. En real lo ejecuta TradingView con el cierre (flatten) de CrossTrade, como el trailing de los impulsos.")
 orb_tr_ini = input.float(1.5, "R", minval=0.25, step=0.25, group=g_orb, inline="orbtr")
 orb_tr_dis = input.float(0.25, "a … R del máximo", minval=0.25, step=0.25, group=g_orb, inline="orbtr")
-orb_bias   = input.bool(false, "Solo a favor del bias de H1", group=g_orb)
 orb_vol    = input.float(0, "Volumen mínimo de la vela de ruptura (× media de 20 velas, 0 = no mirar)", minval=0, step=0.1, group=g_orb)
 
 g_vd       = "Días de poco volumen"
-vd_on      = input.bool(true, "No abrir operaciones si el volumen del día va bajo", group=g_vd, tooltip="Compara el volumen acumulado del día de mercado (desde las 18:00 NY) con la media de los últimos días a la misma hora. Si va por debajo del mínimo, en los días marcados no se abre ninguna operación nueva (setup, FVG, impulsos, Judas ni ORB). Las operaciones abiertas siguen con su gestión. Pensado para días flojos como los de diciembre.")
+vd_on      = input.bool(true, "No abrir operaciones si el volumen del día va bajo", group=g_vd, tooltip="Compara el volumen acumulado del día de mercado (desde las 18:00 NY) con la media de los últimos días a la misma hora. Si va por debajo del mínimo, en los días marcados no se abre ninguna operación nueva (FVG, impulsos, Judas ni ORB). Las operaciones abiertas siguen con su gestión. Pensado para días flojos como los de diciembre.")
 vd_min     = input.float(0.7, "Volumen mínimo (× media a la misma hora)", minval=0.1, maxval=2, step=0.05, group=g_vd)
 vd_dias_n  = input.int(15, "Días para la media", minval=3, maxval=20, group=g_vd)
 vd_lun     = input.bool(false, "Lunes", group=g_vd, inline="vdd")
@@ -183,17 +124,12 @@ vd_mie     = input.bool(false, "Miércoles", group=g_vd, inline="vdd")
 vd_jue     = input.bool(false, "Jueves", group=g_vd, inline="vdd")
 vd_vie     = input.bool(false, "Viernes", group=g_vd, inline="vdd")
 
-g_smt      = "SMT (punto extra)"
-usar_smt   = input.bool(true, "Sumar un punto si hay SMT con el otro índice", group=g_smt)
-smt_sym    = input.symbol("CME_MINI:MES1!", "Comparar con", group=g_smt)
-
 g_v        = "Visual"
 col_c      = input.color(#00A651, "Compra", group=g_v)
 col_v      = input.color(#E4002B, "Venta", group=g_v)
 ver_lineas = input.bool(true, "Dibujar entrada, SL y TP de cada señal", group=g_v)
 ver_marcas = input.bool(true, "Marcar cada salida con «TP», «SL» o «BE»", group=g_v, tooltip="Texto pequeño en la vela donde se cierra la operación: «TP» en verde si acaba ganando, «SL» en rojo si acaba perdiendo y «BE» en gris si sale por el break even. Solo es visual.")
 ver_resumen = input.bool(true, "Cuadro resumen abajo a la derecha (hoy y evaluación)", group=g_v, tooltip="Muestra el resultado de hoy y, si el contador de la evaluación está activado (Gestión del riesgo), el saldo, el objetivo y lo que falta. Solo es visual.")
-ver_imp_no = input.string("No", "Explicar por qué no entra un impulso", options=["Solo impulsos válidos", "Todos los movimientos bruscos", "No"], group=g_v, tooltip="Etiqueta gris con los motivos cuando no entra un impulso. Solo impulsos válidos: el movimiento cumple todo lo del impulso (recorrido, cierre, volumen y rotura) y lo frena algún filtro (horario, bias, operación abierta, franja…). Todos los movimientos bruscos: también los que no llegan a ser impulso (salen muchas etiquetas). Solo es visual.")
 sep_etq    = input.float(2.0, "Separación de la etiqueta respecto a las velas (× ATR)", minval=0.5, step=0.5, group=g_v)
 ver_poc    = input.bool(true, "Marcar el POC del día (precio con más volumen)", group=g_v, inline="poc", tooltip="POC (point of control): el precio donde más volumen se ha negociado en el día (desde las 18:00 NY = 00:00 Madrid). Se reparte el volumen de cada vela entre los precios de su rango, en tramos del tamaño indicado en ticks. La línea se va moviendo a lo largo del día si el POC cambia; la del día anterior se queda dibujada. Solo es visual: no cambia ninguna operación.")
 poc_tk     = input.int(10, "tramo (ticks)", minval=1, maxval=200, group=g_v, inline="poc")
@@ -216,15 +152,12 @@ ct_px(float x) => str.tostring(math.round_to_mintick(x), format.mintick)
 ct_entrada(bool largo, float sl, float tp) =>
     m = "command=place;instrument=" + ct_instr + ";action=" + (largo ? "buy" : "sell") + ";qty=" + str.tostring(ct_qty) + ";order_type=market;tif=day;destination=tradovate;flatten_first=true;stop_loss=" + ct_px(sl) + ";"
     na(tp) ? m : m + "take_profit=" + ct_px(tp) + ";"
-// Salida: cualquier cierre de la estrategia (SL, TP, break even, 22:00, cede al setup…) cierra también en Tradovate
+// Salida: cualquier cierre de la estrategia (SL, TP, break even, 22:00…) cierra también en Tradovate
 ct_cerrar = "command=" + ct_cierre + ";instrument=" + ct_instr + ";destination=tradovate;"
 
 operable  = timeframe.isintraday and timeframe.in_seconds() <= 900   // M1 a M15
 cerrada   = barstate.isconfirmed
 min_ny    = hour(time, tz) * 60 + minute(time, tz)
-en_ny     = min_ny >= 570 and min_ny < 660          // 09:30-11:00 NY
-// Horario válido para las señales: cualquier vela con mercado abierto, o solo la apertura de NY
-en_horario = horario == "Todo el horario de mercado" ? true : en_ny
 en_asia   = not na(time(timeframe.period, ses_asia_h, tz))
 en_lon    = not na(time(timeframe.period, ses_lon_h, tz))
 en_nys    = not na(time(timeframe.period, ses_ny_h, tz))
@@ -241,11 +174,9 @@ vd_tfm   = math.max(1, int(timeframe.in_seconds() / 60))
 vd_cols  = int(math.ceil(1440.0 / vd_tfm))
 var matrix<float> vd_mat = matrix.new<float>(20, 1440, na)
 var int   vd_fila = 0
-var int   vd_nd   = 0
 var float vd_cum  = 0.0
 if nuevo_dia
     vd_fila := (vd_fila + 1) % vd_dias_n
-    vd_nd   := math.min(vd_nd + 1, vd_dias_n)
     for c = 0 to vd_cols - 1
         vd_mat.set(vd_fila, c, na)
     vd_cum := 0.0
@@ -299,30 +230,8 @@ tope_tp(bool largo, float ent, float tp) =>
         r := largo ? math.min(tp, ent + dist) : math.max(tp, ent - dist)
     r
 
-// Bias de una temporalidad superior: dirección de la última ruptura de estructura, con su vela ya
-// cerrada (no repinta)
-bias_htf() =>
-    var int t = 0
-    var float uh = na
-    var float ul = na
-    ph = ta.pivothigh(high, 3, 3)
-    pl = ta.pivotlow(low, 3, 3)
-    if not na(ph)
-        uh := ph
-    if not na(pl)
-        ul := pl
-    if not na(uh) and close > uh
-        t := 1
-        uh := na
-    else if not na(ul) and close < ul
-        t := -1
-        ul := na
-    t[1]
-b4 = request.security(syminfo.tickerid, "240", bias_htf(), lookahead=barmerge.lookahead_on)
-b1 = request.security(syminfo.tickerid, "60", bias_htf(), lookahead=barmerge.lookahead_on)
-
 // Día anterior y día actual
-[pdh, pdl, pdc, d_open, d_atr] = request.security(syminfo.tickerid, "D", [high[1], low[1], close[1], open, ta.atr(14)[1]], lookahead=barmerge.lookahead_on)
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
 var float dh = na
 var float dl = na
 if nuevo_dia
@@ -331,10 +240,6 @@ if nuevo_dia
 else
     dh := math.max(nz(dh, high), high)
     dl := math.min(nz(dl, low), low)
-float vix_ant = na
-if usar_vix
-    vix_ant := request.security(vix_sym, "D", close[1], lookahead=barmerge.lookahead_on)
-
 // Rangos de Asia y Londres (solo cuentan como nivel cuando la sesión ya ha terminado)
 var float asia_h = na
 var float asia_l = na
@@ -365,49 +270,13 @@ ny_hv   = en_nys ? na : ny_h
 ny_lv   = en_nys ? na : ny_l
 
 // Semana anterior y último alto/bajo relevante (pivote de 3 velas) de H1 y H4, con su vela cerrada
-float pwh = na
-float pwl = na
-if usar_sem
-    [a_w, b_w] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)
-    pwh := a_w
-    pwl := b_w
+[pwh, pwl] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)
 piv_ult() =>
     ph_ = ta.pivothigh(high, 3, 3)
     pl_ = ta.pivotlow(low, 3, 3)
     [ta.valuewhen(not na(ph_), ph_, 0)[1], ta.valuewhen(not na(pl_), pl_, 0)[1]]
-float h1_ph = na
-float h1_pl = na
-float h4_ph = na
-float h4_pl = na
-if usar_htf
-    [a1, b1_] = request.security(syminfo.tickerid, "60", piv_ult(), lookahead=barmerge.lookahead_on)
-    [a4, b4_] = request.security(syminfo.tickerid, "240", piv_ult(), lookahead=barmerge.lookahead_on)
-    h1_ph := a1
-    h1_pl := b1_
-    h4_ph := a4
-    h4_pl := b4_
-
-// Último FVG alcista y bajista sin rellenar de una temporalidad superior (vela cerrada)
-fvg_ult() =>
-    var float bt = na
-    var float bb = na
-    var float st = na
-    var float sb = na
-    if not na(bb) and low <= bb
-        bt := na
-        bb := na
-    if not na(st) and high >= st
-        st := na
-        sb := na
-    if low > high[2]
-        bt := low
-        bb := high[2]
-    if high < low[2]
-        st := low[2]
-        sb := high
-    [bt[1], bb[1], st[1], sb[1]]
-[m15_bt, m15_bb, m15_st, m15_sb] = request.security(syminfo.tickerid, "15", fvg_ult(), lookahead=barmerge.lookahead_on)
-[h1_bt, h1_bb, h1_st, h1_sb] = request.security(syminfo.tickerid, "60", fvg_ult(), lookahead=barmerge.lookahead_on)
+[h1_ph, h1_pl] = request.security(syminfo.tickerid, "60", piv_ult(), lookahead=barmerge.lookahead_on)
+[h4_ph, h4_pl] = request.security(syminfo.tickerid, "240", piv_ult(), lookahead=barmerge.lookahead_on)
 
 // FVG del gráfico para la entrada por FVG respetado: se guardan los que siguen sin tocar
 var array<float> fa_top = array.new<float>()
@@ -473,43 +342,8 @@ if usar_fr and cerrada
             fb_bot.shift()
             fb_bar.shift()
 
-// Confirmación del FVG respetado: la vela siguiente tiene que cerrar a favor sin volver al FVG
-var int   frp_dir = 0
-var int   frp_bar = na
-var float frp_lvl = na
-var float frp_cls = na
-bool  fc_ok = false
-bool  fv_ok = false
-float fc_sl = na
-float fv_sl = na
-if usar_fr and cerrada
-    if fr_conf
-        if frp_dir != 0 and bar_index == frp_bar + 1
-            if frp_dir == 1 and close > frp_cls and low > frp_lvl
-                fc_ok := true
-                fc_sl := frp_lvl
-            else if frp_dir == -1 and close < frp_cls and high < frp_lvl
-                fv_ok := true
-                fv_sl := frp_lvl
-            frp_dir := 0
-        if fr_c
-            frp_dir := 1
-            frp_lvl := fr_c_bot
-            frp_cls := close
-            frp_bar := bar_index
-        else if fr_v
-            frp_dir := -1
-            frp_lvl := fr_v_top
-            frp_cls := close
-            frp_bar := bar_index
-    else
-        fc_ok := fr_c
-        fc_sl := fr_c_bot
-        fv_ok := fr_v
-        fv_sl := fr_v_top
-
 // ─────────────────────────────
-// ESTRUCTURA DEL GRÁFICO: pivotes, CHoCH y altos/bajos iguales
+// ESTRUCTURA DEL GRÁFICO: pivotes, CHoCH (Judas) y altos/bajos iguales (TP)
 // ─────────────────────────────
 ph = ta.pivothigh(high, piv_len, piv_len)
 pl = ta.pivotlow(low, piv_len, piv_len)
@@ -533,15 +367,12 @@ if not na(pl)
 
 choch_alc = false
 choch_baj = false
-float nivel_choch = na
 if cerrada and not na(lph) and close > lph
     choch_alc := tend <= 0
-    nivel_choch := lph
     tend := 1
     lph := na
 else if cerrada and not na(lpl) and close < lpl
     choch_baj := tend >= 0
-    nivel_choch := lpl
     tend := -1
     lpl := na
 
@@ -562,147 +393,19 @@ else if cerrada and not na(sw_l) and close < sw_l
     tend_sw := -1
     sw_l := na
 
-// ─────────────────────────────
-// MANIPULACIÓN: barridos de liquidez o toque del 50 % de un FVG de M15/H1
-// ─────────────────────────────
-barre_bajo(float nv) =>
-    not na(nv) and low < nv and close > nv
-barre_alto(float nv) =>
-    not na(nv) and high > nv and close < nv
-
-string man_c = ""
-if cerrada
-    if usar_pd and barre_bajo(pdl)
-        man_c := "PDL"
-    else if usar_ses and barre_bajo(asia_lv)
-        man_c := "bajo de Asia"
-    else if usar_ses and barre_bajo(lon_lv)
-        man_c := "bajo de Londres"
-    else if usar_ses and barre_bajo(ny_lv)
-        man_c := "bajo de NY"
-    else if usar_sem and barre_bajo(pwl)
-        man_c := "bajo semana ant."
-    else if usar_htf and barre_bajo(h4_pl)
-        man_c := "bajo H4"
-    else if usar_htf and barre_bajo(h1_pl)
-        man_c := "bajo H1"
-    else if usar_eq and barre_bajo(eql)
-        man_c := "EQL"
-    else if usar_fvg50 and not na(m15_bb) and low <= (m15_bt + m15_bb) / 2 and close > m15_bb
-        man_c := "50 % FVG M15"
-    else if usar_fvg50 and not na(h1_bb) and low <= (h1_bt + h1_bb) / 2 and close > h1_bb
-        man_c := "50 % FVG H1"
-string man_v = ""
-if cerrada
-    if usar_pd and barre_alto(pdh)
-        man_v := "PDH"
-    else if usar_ses and barre_alto(asia_hv)
-        man_v := "alto de Asia"
-    else if usar_ses and barre_alto(lon_hv)
-        man_v := "alto de Londres"
-    else if usar_ses and barre_alto(ny_hv)
-        man_v := "alto de NY"
-    else if usar_sem and barre_alto(pwh)
-        man_v := "alto semana ant."
-    else if usar_htf and barre_alto(h4_ph)
-        man_v := "alto H4"
-    else if usar_htf and barre_alto(h1_ph)
-        man_v := "alto H1"
-    else if usar_eq and barre_alto(eqh)
-        man_v := "EQH"
-    else if usar_fvg50 and not na(m15_st) and high >= (m15_st + m15_sb) / 2 and close < m15_st
-        man_v := "50 % FVG M15"
-    else if usar_fvg50 and not na(h1_st) and high >= (h1_st + h1_sb) / 2 and close < h1_st
-        man_v := "50 % FVG H1"
 // Los altos/bajos iguales dejan de ser liquidez cuando se barren
 if not na(eql) and low < eql
     eql := na
 if not na(eqh) and high > eqh
     eqh := na
 
-// Última manipulación de cada lado, el extremo alcanzado desde entonces (para el SL) y el último FVG
-// que deja el impulso posterior (para la entrada)
-var int    mc_bar = na
-var float  mc_ext = na
-var string mc_txt = ""
-var float  mc_fvg = na
-var int    mv_bar = na
-var float  mv_ext = na
-var string mv_txt = ""
-var float  mv_fvg = na
-if man_c != ""
-    mc_bar := bar_index
-    mc_ext := low
-    mc_txt := man_c
-    mc_fvg := na
-else if not na(mc_bar)
-    mc_ext := math.min(mc_ext, low)
-if man_v != ""
-    mv_bar := bar_index
-    mv_ext := high
-    mv_txt := man_v
-    mv_fvg := na
-else if not na(mv_bar)
-    mv_ext := math.max(mv_ext, high)
-if cerrada and not na(mc_bar) and bar_index > mc_bar and low > high[2]
-    mc_fvg := low
-if cerrada and not na(mv_bar) and bar_index > mv_bar and high < low[2]
-    mv_fvg := high
-
 // ─────────────────────────────
-// SMT con el otro índice (punto extra)
-// ─────────────────────────────
-var int smt_c_bar = na
-var int smt_v_bar = na
-if usar_smt
-    [o_l, o_h] = request.security(smt_sym, timeframe.period, [ta.lowest(low, 2 * piv_len + 1), ta.highest(high, 2 * piv_len + 1)], gaps=barmerge.gaps_off)
-    var float ant_pl = na
-    var float ant_ol = na
-    var float ant_ph = na
-    var float ant_oh = na
-    if not na(pl)
-        if not na(ant_pl) and not na(o_l) and not na(ant_ol) and (pl < ant_pl) != (o_l < ant_ol)
-            smt_c_bar := bar_index
-        ant_pl := pl
-        ant_ol := o_l
-    if not na(ph)
-        if not na(ant_ph) and not na(o_h) and not na(ant_oh) and (ph > ant_ph) != (o_h > ant_oh)
-            smt_v_bar := bar_index
-        ant_ph := ph
-        ant_oh := o_h
-
-// ─────────────────────────────
-// CONFIRMACIÓN: el CHoCH no puede fallar en la vela siguiente
-// ─────────────────────────────
-var int   pc_bar = na
-var float pc_lvl = na
-var int   pv_bar = na
-var float pv_lvl = na
-conf_c = false
-conf_v = false
-if cerrada and not na(pc_bar) and bar_index == pc_bar + 1
-    conf_c := close > pc_lvl
-    pc_bar := na
-if cerrada and not na(pv_bar) and bar_index == pv_bar + 1
-    conf_v := close < pv_lvl
-    pv_bar := na
-if choch_alc and not na(mc_bar) and bar_index - mc_bar <= vent_manip
-    pc_bar := bar_index
-    pc_lvl := nivel_choch
-if choch_baj and not na(mv_bar) and bar_index - mv_bar <= vent_manip
-    pv_bar := bar_index
-    pv_lvl := nivel_choch
-
-// ─────────────────────────────
-// PUNTUACIÓN Y SEÑAL
+// SEÑALES
 // ─────────────────────────────
 var int ops_hoy = 0
-var int ops_setup = 0
 var int orden_bar = na
-var bool op_setup = false   // la última operación (abierta o pendiente) es del setup
 if nuevo_dia
     ops_hoy := 0
-    ops_setup := 0
 
 // SL seguidos de hoy: se revisan las operaciones que se acaban de cerrar
 var int sl_seg = 0
@@ -720,7 +423,6 @@ if strategy.closedtrades > n_cerr
     n_cerr := strategy.closedtrades
 parado_sl = parar_sl and sl_seg >= n_sl_seg
 
-rango_hoy = dh - dl
 // Rango: las últimas velas (sin contar la actual) caben en poca altura y el precio rota alrededor de
 // su mitad. Mientras la vela actual cierre dentro de esa caja no puede haber señal; al cerrar fuera
 // (breakout) vuelve a estar permitida.
@@ -746,125 +448,6 @@ if not na(rg_alto) and (close > rg_alto + rango_marg * atr or close < rg_bajo - 
 // Choppiness Index: mide si el precio se mueve lateral (alto) o con tendencia (bajo)
 chop = 100 * math.log10(math.sum(ta.atr(1), 14) / (ta.highest(high, 14) - ta.lowest(low, 14))) / math.log10(14)
 dentro_rango = usar_rango and (not na(rg_alto) or (usar_chop and chop > chop_lim))
-// Rangos: el mismo detector que el indicador (Auto Range Detector [QuantAlgo] © QuantAlgo, CC BY-NC-SA
-// 4.0, con sus mismos valores fijos). Busca ventanas de rq_base, 2× y 3× velas con poca altura para su
-// volatilidad, que rotan alrededor de su mitad, tocan los dos bordes y apenas tienen pendiente. Mientras
-// el rango está activo no se opera; se sale con un cierre fuera de la caja (0,15 ATR de 200); si el
-// precio vuelve a entrar en las 10 velas siguientes (ruptura fallida) el rango sigue activo.
-atr_r  = ta.atr(200)
-ctx_ok = not na(atr_r) and atr_r > 0
-scan_rng(simple int len) =>
-    top    = ta.percentile_linear_interpolation(high, len, 90.0)
-    bottom = ta.percentile_linear_interpolation(low, len, 10.0)
-    band   = top - bottom
-    compression = ctx_ok and band > 0 ? band / (atr_r * math.sqrt(len)) : 99.0
-    span_cap = bar_index < 1 ? 500 : int(math.max(1, math.min(500, bar_index - 200)))
-    rank   = ta.percentrank(compression, span_cap)
-    slope  = ta.linreg(close, len, 0) - ta.linreg(close, len, 1)
-    drift  = band > 0 ? math.abs(slope) * len / band : 99.0
-    mid    = math.avg(top, bottom)
-    tol    = 0.10 * nz(atr_r)
-    crossings = 0
-    hits_top = 0
-    hits_bottom = 0
-    contained = 0
-    for i = 0 to len - 1
-        if (close[i] > mid) != (close[i + 1] > mid)
-            crossings += 1
-        if high[i] >= top - tol
-            hits_top += 1
-        if low[i] <= bottom + tol
-            hits_bottom += 1
-        if close[i] <= top and close[i] >= bottom
-            contained += 1
-    containment = contained / float(len)
-    q = ctx_ok and not na(rank) and bar_index > len + 5 and rank <= 40.0 and crossings >= math.max(3, math.round(0.18 * len)) and hits_top >= rq_toques and hits_bottom >= rq_toques and drift <= 0.45 and containment >= 0.70
-    [q, top, bottom]
-anclar_rng(int window, float top_price, float bottom_price, float tolerance) =>
-    span = window
-    limit = math.min(300, bar_index)
-    allowed = math.max(2, math.round(0.30 * window))
-    outside = 0
-    offset = 0
-    while offset < limit and outside <= allowed
-        closed_in = close[offset] <= top_price and close[offset] >= bottom_price
-        fully_in = closed_in and high[offset] <= top_price + tolerance and low[offset] >= bottom_price - tolerance
-        if closed_in
-            outside := math.max(0, outside - 1)
-            if fully_in and offset + 1 >= window
-                span := offset + 1
-        else
-            outside += 1
-        offset += 1
-    span
-[rq_a, rt_a, rb_a] = scan_rng(rq_base)
-[rq_b, rt_b, rb_b] = scan_rng(rq_base * 2)
-[rq_c, rt_c, rb_c] = scan_rng(rq_base * 3)
-rq_ok   = rq_a or rq_b or rq_c
-rq_len  = rq_c ? rq_base * 3 : rq_b ? rq_base * 2 : rq_base
-rq_top  = rq_c ? rt_c : rq_b ? rt_b : rt_a
-rq_bot  = rq_c ? rb_c : rq_b ? rb_b : rb_a
-var bool  rg_activo = false
-var bool  rg_conf   = false
-var bool  rg_dorm   = false
-var float rg_top    = na
-var float rg_bot    = na
-var int   rg_left   = na
-var int   rg_dsince = na
-var int   rg_ddir   = 0
-var int   rg_cool   = 0
-if cerrada and rg_cool > 0
-    rg_cool -= 1
-if cerrada and not rg_activo and not rg_dorm and rg_cool <= 0 and rq_ok
-    rg_left   := bar_index - anclar_rng(rq_len, rq_top, rq_bot, 0.10 * atr_r) + 1
-    rg_top    := rq_top
-    rg_bot    := rq_bot
-    rg_activo := true
-    rg_conf   := false
-if rg_activo and cerrada
-    if close <= rg_top and close >= rg_bot
-        if high > rg_top and high <= rg_top + 0.25 * atr_r
-            rg_top := high
-        if low < rg_bot and low >= rg_bot - 0.25 * atr_r
-            rg_bot := low
-    rup_alc = close > rg_top + 0.15 * atr_r
-    rup_baj = close < rg_bot - 0.15 * atr_r
-    if rup_alc or rup_baj
-        if rg_conf
-            rg_dorm   := true
-            rg_dsince := bar_index
-            rg_ddir   := rup_alc ? 1 : -1
-        rg_activo := false
-        rg_conf   := false
-        rg_cool   := 3
-    else
-        rg_conf := bar_index - rg_left + 1 >= rq_min
-if rg_dorm and cerrada
-    vuelve = rg_ddir == 1 ? close <= rg_top : close >= rg_bot
-    if vuelve and bar_index > rg_dsince
-        rg_activo := true
-        rg_conf   := true
-        rg_dorm   := false
-        rg_ddir   := 0
-        rg_cool   := 0
-    else if bar_index - rg_dsince >= 10
-        rg_dorm := false
-        rg_ddir := 0
-// Rango del indicador: bloquea las entradas por FVG (y el setup si se elige)
-en_rango_ind = usar_rq and rg_activo
-mitad_ant = (pdh + pdl) / 2
-filtros_comunes = (not usar_atr or na(d_atr) or rango_hoy < d_atr) and (not usar_vix or na(vix_ant) or rango_hoy < pdc * vix_ant / 16 / 100)
-filtros_c = filtros_comunes and (not usar_desc or close < mitad_ant or close < d_open)
-filtros_v = filtros_comunes and (not usar_desc or close > mitad_ant or close > d_open)
-bias_c = b1 == 1 and (not usar_h4 or b4 != -1)
-bias_v = b1 == -1 and (not usar_h4 or b4 != 1)
-smt_c  = usar_smt and not na(smt_c_bar) and bar_index - smt_c_bar <= vent_manip + piv_len
-smt_v  = usar_smt and not na(smt_v_bar) and bar_index - smt_v_bar <= vent_manip + piv_len
-man_ok_c = not na(mc_bar) and bar_index - mc_bar <= vent_manip + 1
-man_ok_v = not na(mv_bar) and bar_index - mv_bar <= vent_manip + 1
-
-punt_c = (bias_c ? 1 : 0) + (en_horario ? 1 : 0) + (man_ok_c ? 1 : 0) + (conf_c ? 1 : 0) + (filtros_c ? 1 : 0) + (smt_c ? 1 : 0)
-punt_v = (bias_v ? 1 : 0) + (en_horario ? 1 : 0) + (man_ok_v ? 1 : 0) + (conf_v ? 1 : 0) + (filtros_v ? 1 : 0) + (smt_v ? 1 : 0)
 // Impulso: las últimas imp_n velas (o menos) del mismo color recorren al menos imp_atr × ATR (el ATR de
 // antes del impulso, para que el propio impulso no lo infle), la última cierra cerca de su extremo, con
 // volumen alto, y se rompe el alto/bajo de las imp_rot velas anteriores
@@ -899,43 +482,20 @@ imp_detect(bool compra) =>
     rot_ok = imp_rot == 0 or (compra ? close > imp_rot_h : close < imp_rot_l)
     [ok and cierre_ok and rot_ok, ext]
 [imp_c, imp_ext_c] = imp_detect(true)
-// Candidato "geométrico" (solo velas del mismo color y recorrido), para explicar por qué no entra
-imp_cand(bool compra) =>
-    bool ok = false
-    bool mismo = true
-    float e = compra ? low : high
-    for k = 1 to imp_n
-        j = k - 1
-        mismo := mismo and (compra ? close[j] > open[j] : close[j] < open[j])
-        e := compra ? math.min(e, low[j]) : math.max(e, high[j])
-        if mismo and (compra ? close - e : e - close) >= imp_atr * imp_atr_ref
-            ok := true
-    ok
-imp_cand_c = imp_cand(true)
-imp_cand_v = imp_cand(false)
 [imp_v, imp_ext_v] = imp_detect(false)
-// Impulso muy fuerte: no necesita el bias de H1
-imp_fuerte_c = imp_fuerte > 0 and imp_c and close - imp_ext_c >= imp_fuerte * imp_atr_ref
-imp_fuerte_v = imp_fuerte > 0 and imp_v and imp_ext_v - close >= imp_fuerte * imp_atr_ref
 puede_b = operable and cerrada and not vol_bajo and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not parado_sl and not en_bloq and not tope_dia
-// Orden del setup esperando a llenarse: con prioridad, no se pisa con una entrada por FVG
-setup_pend = prio_setup and op_setup and strategy.position_size == 0 and not na(orden_bar)
-puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
+puede  = puede_b and strategy.position_size == 0 and ops_hoy < max_dia
 // Impulsos: con los SL aparte, no les para la regla de SL seguidos (sí su propio límite de SL de impulso)
-puede_i = not vol_bajo and (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not en_rango_ind
-// El setup: con prioridad tiene su cupo y puede entrar aunque haya una operación de FVG abierta
-puede_s = (prio_setup ? puede_b and (strategy.position_size == 0 or not op_setup) and ops_setup < max_dia_setup : puede_b and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend) and not (rq_setup and en_rango_ind)
-senal_c = usar_setup and puede_s and dir_op != "Solo ventas" and bias_c and en_horario and man_ok_c and conf_c and punt_c >= punt_min
-senal_v = usar_setup and puede_s and dir_op != "Solo compras" and bias_v and en_horario and man_ok_v and conf_v and punt_v >= punt_min and not senal_c
+puede_i = not vol_bajo and (imp_sl_ap ? operable and cerrada and not dentro_rango and not (cerrar_ses and fin_ny) and not ult_ny and not en_bloq and not tope_dia : puede_b) and strategy.position_size == 0 and ops_hoy < max_dia
 fr_hora_ok = not fr_h_on or not na(time(timeframe.period, fr_h, "Europe/Madrid"))
-senal_fc = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and dir_op != "Solo ventas" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fc_ok and (not fr_bias or bias_c) and (not fr_estr or tend_sw == 1)
-senal_fv = usar_fr and puede and fr_hora_ok and not senal_c and not senal_v and not senal_fc and dir_op != "Solo compras" and en_horario and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fv_ok and (not fr_bias or bias_v) and (not fr_estr or tend_sw == -1)
-// Impulso: solo si en esa vela no hay setup ni FVG respetado, en su horario, a favor de la estructura y
+senal_fc = usar_fr and puede and fr_hora_ok and dir_op != "Solo ventas" and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fr_c and (not fr_estr or tend_sw == 1)
+senal_fv = usar_fr and puede and fr_hora_ok and not senal_fc and dir_op != "Solo compras" and (fr_vol_min == 0 or vol_rel >= fr_vol_min) and fr_v and (not fr_estr or tend_sw == -1)
+// Impulso: solo si en esa vela no hay FVG respetado, en su horario, a favor de la estructura y
 // sin haber llegado a los SL de impulso del día
 imp_hora_ok = not imp_h_on or not na(time(timeframe.period, imp_h1, "Europe/Madrid")) or not na(time(timeframe.period, imp_h2, tz))
 imp_dia_ok  = imp_max_sl == 0 or imp_sl_hoy < imp_max_sl
-senal_ic = usar_imp and puede_i and not senal_c and not senal_v and not senal_fc and not senal_fv and dir_op != "Solo ventas" and en_horario and imp_c and (not imp_bias or bias_c or imp_fuerte_c) and (not imp_estr or tend_sw == 1) and imp_hora_ok and imp_dia_ok
-senal_iv = usar_imp and puede_i and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and dir_op != "Solo compras" and en_horario and imp_v and (not imp_bias or bias_v or imp_fuerte_v) and (not imp_estr or tend_sw == -1) and imp_hora_ok and imp_dia_ok
+senal_ic = usar_imp and puede_i and not senal_fc and not senal_fv and dir_op != "Solo ventas" and imp_c and (not imp_estr or tend_sw == 1) and imp_hora_ok and imp_dia_ok
+senal_iv = usar_imp and puede_i and not senal_fc and not senal_fv and not senal_ic and dir_op != "Solo compras" and imp_v and (not imp_estr or tend_sw == -1) and imp_hora_ok and imp_dia_ok
 
 // POC del día: precio con más volumen desde el inicio del día (el volumen de cada vela se reparte entre
 // sus tramos de precio)
@@ -999,7 +559,7 @@ js_ifvg_c = not na(js_fb_top) and close > js_fb_top
 js_ifvg_v = not na(js_fa_bot) and close < js_fa_bot
 js_conf_c = js_conf == "Sin confirmación" ? not na(js_c_lvl) and close > js_c_lvl : js_conf == "Solo CHoCH" ? choch_alc : js_conf == "Solo iFVG" ? js_ifvg_c : (choch_alc or js_ifvg_c)
 js_conf_v = js_conf == "Sin confirmación" ? not na(js_v_lvl) and close < js_v_lvl : js_conf == "Solo CHoCH" ? choch_baj : js_conf == "Solo iFVG" ? js_ifvg_v : (choch_baj or js_ifvg_v)
-puede_j = usar_js and not vol_bajo and js_en_h and js_n_hoy < js_max and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not setup_pend and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv
+puede_j = usar_js and not vol_bajo and js_en_h and js_n_hoy < js_max and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not senal_fc and not senal_fv and not senal_ic and not senal_iv
 senal_jc = puede_j and dir_op != "Solo ventas" and not na(js_c_bar) and bar_index - js_c_bar <= js_vent and close > js_c_ext and js_conf_c and (js_ext_max == 0 or js_c_lvl - js_c_ext <= js_ext_max)
 senal_jv = puede_j and dir_op != "Solo compras" and not na(js_v_bar) and bar_index - js_v_bar <= js_vent and close < js_v_ext and js_conf_v and not senal_jc and (js_ext_max == 0 or js_v_ext - js_v_lvl <= js_ext_max)
 // Un FVG que ya se ha cerrado del otro lado deja de valer para el iFVG
@@ -1007,52 +567,6 @@ if js_ifvg_c
     js_fb_top := na
 if js_ifvg_v
     js_fa_bot := na
-// Por qué no entra un impulso (solo visual)
-imp_motivos(bool compra) =>
-    string r = ""
-    rango_v = high - low
-    if not (compra ? imp_c : imp_v)
-        if rango_v > 0 and (compra ? high - close > imp_cierre * rango_v : close - low > imp_cierre * rango_v)
-            r += ", cierre"
-        if imp_rot > 0 and (compra ? close <= imp_rot_h : close >= imp_rot_l)
-            r += ", no rompe " + str.tostring(imp_rot) + " velas"
-        if imp_vol > 0 and vol_rel < imp_vol
-            r += ", volumen V" + str.tostring(vol_rel, "0.0")
-    if not imp_hora_ok
-        r += ", horario"
-    if imp_bias and not (compra ? bias_c or imp_fuerte_c : bias_v or imp_fuerte_v)
-        r += ", bias H1"
-    if imp_estr and tend_sw != (compra ? 1 : -1)
-        r += ", estructura"
-    if not imp_dia_ok
-        r += ", ya hubo SL de impulso"
-    if strategy.position_size != 0
-        r += ", operación abierta"
-    if ops_hoy >= max_dia
-        r += ", cupo diario"
-    if en_bloq
-        r += ", franja bloqueada"
-    if parado_sl and not imp_sl_ap
-        r += ", SL seguidos"
-    if tope_dia
-        r += ", tope fondeo"
-    if dentro_rango or en_rango_ind
-        r += ", rango"
-    if (cerrar_ses and fin_ny) or ult_ny
-        r += ", fin de sesión"
-    if setup_pend
-        r += ", setup pendiente"
-    if senal_c or senal_v or senal_fc or senal_fv
-        r += ", otra entrada"
-    if dir_op == (compra ? "Solo ventas" : "Solo compras") or not en_horario
-        r += ", dirección/horario de señales"
-    str.length(r) > 2 ? str.substring(r, 2) : "?"
-if ver_imp_no != "No" and usar_imp and cerrada and operable
-    if (ver_imp_no == "Todos los movimientos bruscos" ? imp_cand_c and not imp_cand_c[1] : imp_c and not imp_c[1]) and not senal_ic
-        label.new(bar_index, low - 0.5 * atr, "✕ impulso ▲: " + imp_motivos(true), style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
-    if (ver_imp_no == "Todos los movimientos bruscos" ? imp_cand_v and not imp_cand_v[1] : imp_v and not imp_v[1]) and not senal_iv
-        label.new(bar_index, high + 0.5 * atr, "✕ impulso ▼: " + imp_motivos(false), style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
-
 // Objetivo: la liquidez más cercana en la dirección de la operación que dé el riesgo/beneficio mínimo;
 // si no hay ninguna, 2R
 objetivo(float entrada, float riesgo, bool compra) =>
@@ -1085,11 +599,10 @@ dibujar(bool compra, float ent, float sl, float tp, string txt) =>
         line.new(bar_index, tp, bar_index + 20, tp, color=color.new(col_c, 0), style=line.style_dashed)
     lbl
 
-// Datos de la operación en curso, para el break even
+// Datos de la operación en curso, para el break even y el trailing
 var float op_tp = na
 var float op_r  = na
 var bool  op_be = false
-var float op_ber = na   // break even de la operación en curso (setup o FVG)
 var bool  op_imp = false  // la operación en curso es un impulso
 var bool  op_orb = false  // la operación en curso es una ORB
 var float op_stop = na    // SL actual de la operación
@@ -1104,86 +617,12 @@ no_entro(label l) =>
         label.set_text(l, label.get_text(l) + "\n✕ no entró")
         label.set_color(l, color.gray)
 
-
-if senal_c
-    ent = na(mc_fvg) ? close : math.min(mc_fvg, close)
-    sl = mc_ext - sl_buf * atr
-    riesgo = ent - sl
-    // Sin operación si el SL queda demasiado lejos (las pérdidas grandes vienen de ahí)
-    sl_ok = riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
-    if sl_ok
-        [tp0, tp_nom0] = objetivo(ent, riesgo, true)
-        tp = tp_max_r > 0 ? math.min(tp0, ent + tp_max_r * riesgo) : tp0
-        tp_nom = tp < tp0 ? str.tostring(tp_max_r) + "R" : tp_nom0
-        tp_f = tope_tp(true, ent, tp)
-        tp_nom := tp_f != tp ? "tope del día" : tp_nom
-        tp := tp_f
-        rr = (tp - ent) / riesgo
-        if prio_setup and strategy.position_size != 0
-            strategy.close_all(comment="Cede al setup", immediately=true, alert_message=ct_cerrar)
-        strategy.entry("Compra", strategy.long, limit=na(mc_fvg) ? na : ent, comment="Setup " + str.tostring(punt_c) + "/6" + vol_txt, alert_message=ct_entrada(true, sl, tp))
-        strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
-        op_tp := tp
-        op_r  := riesgo
-        op_be := false
-        op_ber := be_setup
-        orden_bar := bar_index
-        if prio_setup
-            ops_setup += 1
-        else
-            ops_hoy += 1
-        op_setup := true
-        op_imp := false
-        op_orb := false
-        op_stop := sl
-        no_entro(ult_lbl)
-        ult_lbl := dibujar(true, ent, sl, tp, "▲ SETUP " + str.tostring(punt_c) + "/6\nBarrido " + mc_txt + (smt_c ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
-        ult_ct := strategy.closedtrades
-        alert("▲ Setup de compra " + str.tostring(punt_c) + "/6 en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
-        mc_bar := na
-
-if senal_v
-    ent = na(mv_fvg) ? close : math.max(mv_fvg, close)
-    sl = mv_ext + sl_buf * atr
-    riesgo = sl - ent
-    sl_ok = riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
-    if sl_ok
-        [tp0, tp_nom0] = objetivo(ent, riesgo, false)
-        tp = tp_max_r > 0 ? math.max(tp0, ent - tp_max_r * riesgo) : tp0
-        tp_nom = tp > tp0 ? str.tostring(tp_max_r) + "R" : tp_nom0
-        tp_f = tope_tp(false, ent, tp)
-        tp_nom := tp_f != tp ? "tope del día" : tp_nom
-        tp := tp_f
-        rr = (ent - tp) / riesgo
-        if prio_setup and strategy.position_size != 0
-            strategy.close_all(comment="Cede al setup", immediately=true, alert_message=ct_cerrar)
-        strategy.entry("Venta", strategy.short, limit=na(mv_fvg) ? na : ent, comment="Setup " + str.tostring(punt_v) + "/6" + vol_txt, alert_message=ct_entrada(false, sl, tp))
-        strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
-        op_tp := tp
-        op_r  := riesgo
-        op_be := false
-        op_ber := be_setup
-        orden_bar := bar_index
-        if prio_setup
-            ops_setup += 1
-        else
-            ops_hoy += 1
-        op_setup := true
-        op_imp := false
-        op_orb := false
-        op_stop := sl
-        no_entro(ult_lbl)
-        ult_lbl := dibujar(false, ent, sl, tp, "▼ SETUP " + str.tostring(punt_v) + "/6\nBarrido " + mv_txt + (smt_v ? " + SMT" : "") + "\nTP " + tp_nom + " · RR " + str.tostring(rr, "#.#"))
-        ult_ct := strategy.closedtrades
-        alert("▼ Setup de venta " + str.tostring(punt_v) + "/6 en " + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick) + " (" + tp_nom + ")", alert.freq_once_per_bar_close)
-        mv_bar := na
-
 // Entrada por FVG respetado: a mercado, SL al otro lado del FVG
 if senal_fc
     ent = close
-    sl = fc_sl - sl_buf * atr
+    sl = fr_c_bot - sl_buf * atr
     riesgo = ent - sl
-    if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
+    if riesgo > 0 and cabe_riesgo(riesgo)
         [tp0, tp_nom0] = objetivo(ent, riesgo, true)
         tp = tp_max_r > 0 ? math.min(tp0, ent + tp_max_r * riesgo) : tp0
         tp_nom = tp < tp0 ? str.tostring(tp_max_r) + "R" : tp_nom0
@@ -1196,10 +635,8 @@ if senal_fc
         op_tp := tp
         op_r  := riesgo
         op_be := false
-        op_ber := be_r
         orden_bar := bar_index
         ops_hoy += 1
-        op_setup := false
         op_imp := false
         op_orb := false
         op_stop := sl
@@ -1210,9 +647,9 @@ if senal_fc
 
 if senal_fv
     ent = close
-    sl = fv_sl + sl_buf * atr
+    sl = fr_v_top + sl_buf * atr
     riesgo = sl - ent
-    if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
+    if riesgo > 0 and cabe_riesgo(riesgo)
         [tp0, tp_nom0] = objetivo(ent, riesgo, false)
         tp = tp_max_r > 0 ? math.max(tp0, ent - tp_max_r * riesgo) : tp0
         tp_nom = tp > tp0 ? str.tostring(tp_max_r) + "R" : tp_nom0
@@ -1225,10 +662,8 @@ if senal_fv
         op_tp := tp
         op_r  := riesgo
         op_be := false
-        op_ber := be_r
         orden_bar := bar_index
         ops_hoy += 1
-        op_setup := false
         op_imp := false
         op_orb := false
         op_stop := sl
@@ -1244,7 +679,7 @@ if senal_ic
     ent = a_merc ? close : math.round_to_mintick(close - imp_ret / 100 * (close - imp_ext_c))
     sl = imp_ext_c - sl_buf * atr
     riesgo = ent - sl
-    if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
+    if riesgo > 0 and cabe_riesgo(riesgo)
         tp = tope_tp(true, ent, ent + imp_tp * riesgo)
         rr = (tp - ent) / riesgo
         strategy.entry("Compra", strategy.long, limit=a_merc ? na : ent, comment="Impulso" + vol_txt, alert_message=ct_entrada(true, sl, tp))
@@ -1252,10 +687,8 @@ if senal_ic
         op_tp := tp
         op_r  := riesgo
         op_be := false
-        op_ber := be_r
         orden_bar := bar_index
         ops_hoy += 1
-        op_setup := false
         op_imp := true
         op_orb := false
         op_stop := sl
@@ -1269,7 +702,7 @@ if senal_iv
     ent = a_merc ? close : math.round_to_mintick(close + imp_ret / 100 * (imp_ext_v - close))
     sl = imp_ext_v + sl_buf * atr
     riesgo = sl - ent
-    if riesgo > 0 and (max_sl_atr == 0 or riesgo <= max_sl_atr * atr) and (max_sl_pts == 0 or riesgo <= max_sl_pts) and cabe_riesgo(riesgo)
+    if riesgo > 0 and cabe_riesgo(riesgo)
         tp = tope_tp(false, ent, ent - imp_tp * riesgo)
         rr = (ent - tp) / riesgo
         strategy.entry("Venta", strategy.short, limit=a_merc ? na : ent, comment="Impulso" + vol_txt, alert_message=ct_entrada(false, sl, tp))
@@ -1277,10 +710,8 @@ if senal_iv
         op_tp := tp
         op_r  := riesgo
         op_be := false
-        op_ber := be_r
         orden_bar := bar_index
         ops_hoy += 1
-        op_setup := false
         op_imp := true
         op_orb := false
         op_stop := sl
@@ -1308,8 +739,8 @@ js_sl_c = (na(js_ref_c) ? js_c_ext : js_ref_c) - sl_buf * atr
 js_sl_v = (na(js_ref_v) ? js_v_ext : js_ref_v) + sl_buf * atr
 js_r_c  = close - js_sl_c
 js_r_v  = js_sl_v - close
-js_sl_ok_c = js_r_c > 0 and (js_sl_max == 0 or js_r_c <= js_sl_max) and (max_sl_atr == 0 or js_r_c <= max_sl_atr * atr) and (max_sl_pts == 0 or js_r_c <= max_sl_pts)
-js_sl_ok_v = js_r_v > 0 and (js_sl_max == 0 or js_r_v <= js_sl_max) and (max_sl_atr == 0 or js_r_v <= max_sl_atr * atr) and (max_sl_pts == 0 or js_r_v <= max_sl_pts)
+js_sl_ok_c = js_r_c > 0 and (js_sl_max == 0 or js_r_c <= js_sl_max)
+js_sl_ok_v = js_r_v > 0 and (js_sl_max == 0 or js_r_v <= js_sl_max)
 js_tp_c = na(poc_px) ? na : poc_px + js_tp_pts
 js_tp_v = na(poc_px) ? na : poc_px - js_tp_pts
 js_poc_ok_c = not na(poc_px) and poc_px > close and js_r_c > 0 and (js_tp_c - close) / js_r_c >= js_min_rr
@@ -1328,10 +759,8 @@ if senal_jc
         op_tp := tp
         op_r  := riesgo
         op_be := false
-        op_ber := be_r
         orden_bar := bar_index
         ops_hoy += 1
-        op_setup := false
         op_imp := false
         op_orb := false
         op_stop := sl
@@ -1354,10 +783,8 @@ if senal_jv
         op_tp := tp
         op_r  := riesgo
         op_be := false
-        op_ber := be_r
         orden_bar := bar_index
         ops_hoy += 1
-        op_setup := false
         op_imp := false
         op_orb := false
         op_stop := sl
@@ -1393,9 +820,9 @@ else if orb_ini
     orb_h := math.max(orb_h, high)
     orb_l := math.min(orb_l, low)
 orb_vent = min_ny >= 570 + orb_min and min_ny < 570 + orb_hasta
-puede_orb = usar_orb and not vol_bajo and orb_vent and not orb_hecho and not na(orb_h) and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv and js_ent_bar != bar_index and (orb_vol == 0 or vol_rel >= orb_vol)
-senal_oc = puede_orb and dir_op != "Solo ventas" and close > orb_h + orb_marg and (not orb_bias or bias_c)
-senal_ov = puede_orb and dir_op != "Solo compras" and close < orb_l - orb_marg and (not orb_bias or bias_v) and not senal_oc
+puede_orb = usar_orb and not vol_bajo and orb_vent and not orb_hecho and not na(orb_h) and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not tope_dia and not (cerrar_ses and fin_ny) and not ult_ny and not senal_fc and not senal_fv and not senal_ic and not senal_iv and js_ent_bar != bar_index and (orb_vol == 0 or vol_rel >= orb_vol)
+senal_oc = puede_orb and dir_op != "Solo ventas" and close > orb_h + orb_marg
+senal_ov = puede_orb and dir_op != "Solo compras" and close < orb_l - orb_marg and not senal_oc
 if senal_oc or senal_ov
     largo = senal_oc
     ent = close
@@ -1414,10 +841,8 @@ if senal_oc or senal_ov
         op_tp := tp
         op_r  := riesgo
         op_be := false
-        op_ber := be_r
         orden_bar := bar_index
         ops_hoy += 1
-        op_setup := false
         op_imp := false
         op_orb := true
         op_stop := sl
@@ -1427,94 +852,24 @@ if senal_oc or senal_ov
         alert((largo ? "▲ ORB de NY, compra en " : "▼ ORB de NY, venta en ") + syminfo.ticker + ": entrada " + str.tostring(ent, format.mintick) + ", SL " + str.tostring(sl, format.mintick) + ", TP " + str.tostring(tp, format.mintick), alert.freq_once_per_bar_close)
     orb_hecho := true
 
-// Diagnóstico del Judas (solo visual): primer barrido del día y motivo cuando no se entra
-var bool js_c_marc = false   // ya marcado el primer barrido de bajos de hoy
-var bool js_v_marc = false
-var int  js_c_fin  = na      // barrido de bajos ya explicado (no repetir la etiqueta)
-var int  js_v_fin  = na
-if nuevo_dia
-    js_c_marc := false
-    js_v_marc := false
-js_motivo(bool compra) =>
-    string r = ""
-    if js_n_hoy >= js_max and (na(js_ent_bar) or js_ent_bar != bar_index)
-        r += ", ya hubo " + str.tostring(js_max) + " Judas hoy"
-    if strategy.position_size != 0 and (na(js_ent_bar) or js_ent_bar != bar_index)
-        r += ", operación abierta"
-    if senal_c or senal_v or senal_fc or senal_fv or senal_ic or senal_iv
-        r += ", otra entrada en esta vela"
-    if setup_pend
-        r += ", orden del setup pendiente"
-    if dir_op == (compra ? "Solo ventas" : "Solo compras")
-        r += ", dirección"
-    if tope_dia
-        r += ", tope fondeo"
-    if ops_hoy >= max_dia
-        r += ", cupo diario"
-    if (cerrar_ses and fin_ny) or ult_ny
-        r += ", fin de NY"
-    if js_ext_max > 0 and (compra ? js_c_lvl - js_c_ext : js_v_ext - js_v_lvl) > js_ext_max
-        r += ", continuación de " + str.tostring(compra ? js_c_lvl - js_c_ext : js_v_ext - js_v_lvl, "#") + " puntos"
-    if na(poc_px)
-        r += ", sin POC"
-    else if compra ? poc_px <= close : poc_px >= close
-        r += ", POC al otro lado"
-    else if not (compra ? js_poc_ok_c : js_poc_ok_v)
-        r += ", RR " + str.tostring(compra ? (js_tp_c - close) / js_r_c : (close - js_tp_v) / js_r_v, "0.0") + " hasta el TP"
-    if not (compra ? js_sl_ok_c : js_sl_ok_v)
-        r += ", SL grande o mal situado"
-    else if not cabe_riesgo(compra ? js_r_c : js_r_v)
-        r += ", pérdida diaria"
-    str.length(r) > 2 ? str.substring(r, 2) : "?"
-if js_diag and usar_js and operable and cerrada
-    // La entrada ya explica su barrido
-    if js_ent_bar == bar_index
-        js_c_fin := senal_jc ? js_c_bar : js_c_fin
-        js_v_fin := senal_jv ? js_v_bar : js_v_fin
-    // Primer barrido del día dentro del horario
-    if js_en_h and not na(js_c_bar) and js_c_bar == bar_index and not js_c_marc
-        js_c_marc := true
-        label.new(bar_index, low - 0.3 * atr, "◆ barrido bajo " + (not na(asia_lv) and low < asia_lv ? "Asia" : "Londres"), style=label.style_label_up, color=color.new(color.purple, 40), textcolor=color.white, size=size.tiny)
-    if js_en_h and not na(js_v_bar) and js_v_bar == bar_index and not js_v_marc
-        js_v_marc := true
-        label.new(bar_index, high + 0.3 * atr, "◆ barrido alto " + (not na(asia_hv) and high > asia_hv ? "Asia" : "Londres"), style=label.style_label_down, color=color.new(color.purple, 40), textcolor=color.white, size=size.tiny)
-    // Giro confirmado pero sin entrada
-    cand_c = js_en_h and not na(js_c_bar) and bar_index - js_c_bar <= js_vent and close > js_c_ext and js_conf_c
-    cand_v = js_en_h and not na(js_v_bar) and bar_index - js_v_bar <= js_vent and close < js_v_ext and js_conf_v
-    if cand_c and (na(js_ent_bar) or js_ent_bar != bar_index) and (na(js_c_fin) or js_c_fin != js_c_bar)
-        js_c_fin := js_c_bar
-        label.new(bar_index, low - 0.5 * atr, "✕ Judas ▲: " + js_motivo(true), style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
-    if cand_v and (na(js_ent_bar) or js_ent_bar != bar_index) and (na(js_v_fin) or js_v_fin != js_v_bar)
-        js_v_fin := js_v_bar
-        label.new(bar_index, high + 0.5 * atr, "✕ Judas ▼: " + js_motivo(false), style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
-    // Barrido sin confirmación a tiempo (se acaban las velas o el horario)
-    if not na(js_c_bar) and (na(js_c_fin) or js_c_fin != js_c_bar) and (bar_index - js_c_bar == js_vent + 1 or (not js_en_h and js_en_h[1]))
-        js_c_fin := js_c_bar
-        label.new(bar_index, low - 0.5 * atr, "✕ Judas ▲: sin confirmación" + (js_conf == "Sin confirmación" ? " (no vuelve dentro del nivel)" : ""), style=label.style_label_up, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
-    if not na(js_v_bar) and (na(js_v_fin) or js_v_fin != js_v_bar) and (bar_index - js_v_bar == js_vent + 1 or (not js_en_h and js_en_h[1]))
-        js_v_fin := js_v_bar
-        label.new(bar_index, high + 0.5 * atr, "✕ Judas ▼: sin confirmación" + (js_conf == "Sin confirmación" ? " (no vuelve dentro del nivel)" : ""), style=label.style_label_down, color=color.new(color.gray, 30), textcolor=color.white, size=size.tiny)
-
 // Cierre manual en TradingView de una operación desincronizada: la que ya estaba abierta al cargar la
 // estrategia (timenow en la primera vela = momento de la carga o de crear la alerta)
 var int t_carga = timenow
 if ct_reset and strategy.position_size != 0 and strategy.opentrades.entry_time(0) < t_carga and (barstate.islast or barstate.isrealtime)
     strategy.close_all(comment="Cierre manual", immediately=true, alert_message=ct_cerrar)
 
-// Break even: cuando la operación va ganando be_r veces el riesgo, el SL pasa al precio de entrada.
-// Cierre por tiempo: si lleva max_velas_op velas abierta, se cierra.
+// Break even: cuando la operación va ganando be_r veces el riesgo, el SL pasa a la entrada (+ be_ticks).
 if strategy.position_size != 0 and cerrada
     largo = strategy.position_size > 0
     entp  = strategy.position_avg_price
-    ber = na(op_ber) ? be_r : op_ber
-    if ber > 0 and not op_be and not na(op_r) and (largo ? high - entp >= ber * op_r : entp - low >= ber * op_r)
+    if be_r > 0 and not op_be and not na(op_r) and (largo ? high - entp >= be_r * op_r : entp - low >= be_r * op_r)
         op_be := true
         be_px = largo ? entp + be_ticks * syminfo.mintick : entp - be_ticks * syminfo.mintick
         op_stop := be_px
         strategy.exit(largo ? "Salida compra" : "Salida venta", largo ? "Compra" : "Venta", stop=be_px, limit=largo ? op_tp - ct_sync * syminfo.mintick : op_tp + ct_sync * syminfo.mintick, comment_loss="BE", comment_profit="TP", alert_message=ct_cerrar)
-    // Trailing de los impulsos: el SL sigue al máximo (mínimo) a imp_tr_dis R, desde que se ha ido ganando imp_tr_ini R
     op_ext := na(op_ext) ? (largo ? high : low) : (largo ? math.max(op_ext, high) : math.min(op_ext, low))
-    // Trailing de la ORB (en R)
+    // Trailing de la ORB y de los impulsos: el SL sigue al máximo (mínimo) alcanzado a … R
+    // desde que se ha ido ganando … R
     if orb_trail and op_orb and not na(op_r) and (largo ? op_ext - entp : entp - op_ext) >= orb_tr_ini * op_r
         tro_px = math.round_to_mintick(largo ? op_ext - orb_tr_dis * op_r : op_ext + orb_tr_dis * op_r)
         if na(op_stop) or (largo ? tro_px > op_stop : tro_px < op_stop)
@@ -1527,8 +882,6 @@ if strategy.position_size != 0 and cerrada
             op_stop := tr_px
             op_be := true
             strategy.exit(largo ? "Salida compra" : "Salida venta", largo ? "Compra" : "Venta", stop=tr_px, limit=largo ? op_tp - ct_sync * syminfo.mintick : op_tp + ct_sync * syminfo.mintick, comment_loss="Trailing", comment_profit="TP", alert_message=ct_cerrar)
-    if max_velas_op > 0 and bar_index - strategy.opentrades.entry_bar_index(0) >= max_velas_op
-        strategy.close_all(comment="Tiempo máximo", alert_message=ct_cerrar)
 
 if strategy.position_size == 0
     op_ext := na
@@ -1538,9 +891,7 @@ if strategy.position_size == 0
 if strategy.position_size == 0 and not na(orden_bar) and (bar_index - orden_bar > vence_lim or ((dentro_rango or en_bloq) and bar_index > orden_bar))
     strategy.cancel("Compra")
     strategy.cancel("Venta")
-    if not na(ult_lbl) and strategy.opentrades == 0 and strategy.closedtrades == ult_ct
-        label.set_text(ult_lbl, label.get_text(ult_lbl) + "\n✕ no entró")
-        label.set_color(ult_lbl, color.gray)
+    no_entro(ult_lbl)
     ult_lbl := na
     orden_bar := na
 
@@ -1549,9 +900,7 @@ if strategy.position_size == 0 and not na(orden_bar) and (bar_index - orden_bar 
 if cerrar_ses and fin_ny
     strategy.cancel("Compra")
     strategy.cancel("Venta")
-    if not na(ult_lbl) and strategy.opentrades == 0 and strategy.closedtrades == ult_ct
-        label.set_text(ult_lbl, label.get_text(ult_lbl) + "\n✕ no entró")
-        label.set_color(ult_lbl, color.gray)
+    no_entro(ult_lbl)
     ult_lbl := na
     orden_bar := na
     if strategy.position_size != 0
