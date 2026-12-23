@@ -200,7 +200,7 @@ g_v        = "Visual"
 col_c      = input.color(#00A651, "Compra", group=g_v)
 col_v      = input.color(#E4002B, "Venta", group=g_v)
 ver_lineas = input.bool(true, "Dibujar entrada, SL y TP de cada señal", group=g_v)
-ver_marcas = input.bool(true, "Marcar cada entrada (▲ COMPRA / ▼ VENTA) y su salida con el resultado", group=g_v, tooltip="Marcas propias de la estrategia, aparte de las de TradingView: en la vela de entrada una etiqueta con la dirección y el tipo de entrada, y en la de salida el motivo (TP, SL, BE, trailing…) y el resultado en $. Las señales que no llegan a entrar quedan en gris con «✕ no entró». Solo es visual.")
+ver_marcas = input.bool(true, "Marcar cada salida con «TP» o «SL»", group=g_v, tooltip="Texto pequeño en la vela donde se cierra la operación: «TP» en verde si acaba ganando, «SL» en rojo si acaba perdiendo. Solo es visual.")
 ver_imp_no = input.string("No", "Explicar por qué no entra un impulso", options=["Solo impulsos válidos", "Todos los movimientos bruscos", "No"], group=g_v, tooltip="Etiqueta gris con los motivos cuando no entra un impulso. Solo impulsos válidos: el movimiento cumple todo lo del impulso (recorrido, cierre, volumen y rotura) y lo frena algún filtro (horario, bias, operación abierta, franja…). Todos los movimientos bruscos: también los que no llegan a ser impulso (salen muchas etiquetas). Solo es visual.")
 sep_etq    = input.float(2.0, "Separación de la etiqueta respecto a las velas (× ATR)", minval=0.5, step=0.5, group=g_v)
 ver_poc    = input.bool(true, "Marcar el POC del día (precio con más volumen)", group=g_v, inline="poc", tooltip="POC (point of control): el precio donde más volumen se ha negociado en el día (desde las 18:00 NY = 00:00 Madrid). Se reparte el volumen de cada vela entre los precios de su rango, en tramos del tamaño indicado en ticks. La línea se va moviendo a lo largo del día si el POC cambia; la del día anterior se queda dibujada. Solo es visual: no cambia ninguna operación.")
@@ -1742,27 +1742,18 @@ if ver_poc and timeframe.isintraday
             label.set_text(poc_lb, "POC " + str.tostring(poc_px, format.mintick))
 
 // ─────────────────────────────
-// MARCAS DE ENTRADA Y SALIDA (solo visual)
+// MARCA DE SALIDA: solo «TP» o «SL» (solo visual)
 // ─────────────────────────────
-var int mk_ent = na
-var int mk_n   = 0
-marca_ent(bool largo, int b, string cmt) =>
-    label.new(b, na, (largo ? "▲ COMPRA" : "▼ VENTA") + "\n" + cmt, yloc=largo ? yloc.belowbar : yloc.abovebar, style=largo ? label.style_label_up : label.style_label_down, color=largo ? col_c : col_v, textcolor=color.white, size=size.tiny)
-if ver_marcas
-    if strategy.closedtrades > mk_n
-        for i = mk_n to strategy.closedtrades - 1
-            eb = strategy.closedtrades.entry_bar_index(i)
-            if eb != mk_ent
-                marca_ent(strategy.closedtrades.size(i) > 0, eb, strategy.closedtrades.entry_comment(i))
-                mk_ent := eb
-            pnl = strategy.closedtrades.profit(i)
-            label.new(strategy.closedtrades.exit_bar_index(i), strategy.closedtrades.exit_price(i), strategy.closedtrades.exit_comment(i) + " " + (pnl >= 0 ? "+" : "") + str.tostring(pnl, "#.#") + " $", style=label.style_label_left, color=pnl > 8.5 ? col_c : pnl < 0 ? col_v : color.gray, textcolor=color.white, size=size.tiny)
-        mk_n := strategy.closedtrades
-    if strategy.opentrades > 0
-        ebo = strategy.opentrades.entry_bar_index(0)
-        if ebo != mk_ent
-            marca_ent(strategy.position_size > 0, ebo, strategy.opentrades.entry_comment(0))
-            mk_ent := ebo
+var int mk_n = 0
+if ver_marcas and strategy.closedtrades > mk_n
+    for i = mk_n to strategy.closedtrades - 1
+        pnl = strategy.closedtrades.profit(i)
+        ganada = pnl > 0
+        largo = strategy.closedtrades.size(i) > 0
+        // En compras el TP queda encima de la vela y el SL debajo; en ventas al revés
+        arriba = largo == ganada
+        label.new(strategy.closedtrades.exit_bar_index(i), na, ganada ? "TP" : "SL", yloc=arriba ? yloc.abovebar : yloc.belowbar, style=label.style_none, textcolor=ganada ? col_c : col_v, size=size.small)
+    mk_n := strategy.closedtrades
 
 // Cuadro del contador de la evaluación
 var table ev_tab = table.new(position.bottom_right, 1, 1)
