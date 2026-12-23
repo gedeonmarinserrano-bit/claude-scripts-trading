@@ -191,7 +191,8 @@ g_v        = "Visual"
 col_c      = input.color(#00A651, "Compra", group=g_v)
 col_v      = input.color(#E4002B, "Venta", group=g_v)
 ver_lineas = input.bool(true, "Dibujar entrada, SL y TP de cada señal", group=g_v)
-ver_marcas = input.bool(true, "Marcar cada salida con «TP» o «SL»", group=g_v, tooltip="Texto pequeño en la vela donde se cierra la operación: «TP» en verde si acaba ganando, «SL» en rojo si acaba perdiendo. Solo es visual.")
+ver_marcas = input.bool(true, "Marcar cada salida con «TP», «SL» o «BE»", group=g_v, tooltip="Texto pequeño en la vela donde se cierra la operación: «TP» en verde si acaba ganando, «SL» en rojo si acaba perdiendo y «BE» en gris si sale por el break even. Solo es visual.")
+ver_resumen = input.bool(true, "Cuadro resumen abajo a la derecha (hoy y evaluación)", group=g_v, tooltip="Muestra el resultado de hoy y, si el contador de la evaluación está activado (Gestión del riesgo), el saldo, el objetivo y lo que falta. Solo es visual.")
 ver_imp_no = input.string("No", "Explicar por qué no entra un impulso", options=["Solo impulsos válidos", "Todos los movimientos bruscos", "No"], group=g_v, tooltip="Etiqueta gris con los motivos cuando no entra un impulso. Solo impulsos válidos: el movimiento cumple todo lo del impulso (recorrido, cierre, volumen y rotura) y lo frena algún filtro (horario, bias, operación abierta, franja…). Todos los movimientos bruscos: también los que no llegan a ser impulso (salen muchas etiquetas). Solo es visual.")
 sep_etq    = input.float(2.0, "Separación de la etiqueta respecto a las velas (× ATR)", minval=0.5, step=0.5, group=g_v)
 ver_poc    = input.bool(true, "Marcar el POC del día (precio con más volumen)", group=g_v, inline="poc", tooltip="POC (point of control): el precio donde más volumen se ha negociado en el día (desde las 18:00 NY = 00:00 Madrid). Se reparte el volumen de cada vela entre los precios de su rango, en tramos del tamaño indicado en ticks. La línea se va moviendo a lo largo del día si el POC cambia; la del día anterior se queda dibujada. Solo es visual: no cambia ninguna operación.")
@@ -1578,7 +1579,7 @@ if ver_poc and timeframe.isintraday
             label.set_text(poc_lb, "POC " + str.tostring(poc_px, format.mintick))
 
 // ─────────────────────────────
-// MARCA DE SALIDA: solo «TP» o «SL» (solo visual)
+// MARCA DE SALIDA: solo «TP», «SL» o «BE» (solo visual)
 // ─────────────────────────────
 var int mk_n = 0
 if ver_marcas and strategy.closedtrades > mk_n
@@ -1588,15 +1589,17 @@ if ver_marcas and strategy.closedtrades > mk_n
         largo = strategy.closedtrades.size(i) > 0
         // En compras el TP queda encima de la vela y el SL debajo; en ventas al revés
         arriba = largo == ganada
-        label.new(strategy.closedtrades.exit_bar_index(i), na, ganada ? "TP" : "SL", yloc=arriba ? yloc.abovebar : yloc.belowbar, style=label.style_none, textcolor=ganada ? col_c : col_v, size=size.small)
+        es_be = strategy.closedtrades.exit_comment(i) == "BE"
+        label.new(strategy.closedtrades.exit_bar_index(i), na, es_be ? "BE" : ganada ? "TP" : "SL", yloc=arriba ? yloc.abovebar : yloc.belowbar, style=label.style_none, textcolor=es_be ? color.gray : ganada ? col_c : col_v, size=size.small)
     mk_n := strategy.closedtrades
 
-// Cuadro del contador de la evaluación
+// Cuadro resumen abajo a la derecha: resultado de hoy y contador de la evaluación
 var table ev_tab = table.new(position.bottom_right, 1, 1)
-if ev_on and barstate.islast
+if ver_resumen and barstate.islast
+    hoy_txt = "Hoy: " + (res_hoy >= 0 ? "+" : "") + str.tostring(res_hoy, "#,##0.0") + " $"
     ev_falta = na(ev_cuenta) ? na : ev_obj - ev_cuenta
-    ev_txt = na(ev_cuenta) ? "Evaluación: esperando a la fecha del saldo" : "Evaluación: " + str.tostring(ev_cuenta, "#,##0") + " / " + str.tostring(ev_obj, "#,##0") + (ev_falta <= 25 ? "\nOBJETIVO CUMPLIDO: no abre más operaciones" : "\nFaltan " + str.tostring(ev_falta, "#,##0") + " $")
-    table.cell(ev_tab, 0, 0, ev_txt, bgcolor=color.new(#0D47A1, 10), text_color=color.white, text_size=size.small)
+    ev_txt = not ev_on ? "Contador de la evaluación: desactivado" : na(ev_cuenta) ? "Evaluación: esperando a la fecha del saldo" : "Evaluación: " + str.tostring(ev_cuenta, "#,##0") + " / " + str.tostring(ev_obj, "#,##0") + (ev_falta <= 25 ? "\nOBJETIVO CUMPLIDO: no abre más operaciones" : "\nFaltan " + str.tostring(ev_falta, "#,##0") + " $")
+    table.cell(ev_tab, 0, 0, hoy_txt + "\n" + ev_txt, bgcolor=color.new(#0D47A1, 10), text_color=color.white, text_size=size.small, text_halign=text.align_left)
 
 // ─────────────────────────────
 // Fin del script (si al pegar falta esta línea, el código no se ha copiado entero)
