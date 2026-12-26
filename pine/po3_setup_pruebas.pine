@@ -200,7 +200,7 @@ rgo_vmax   = input.float(1.35, "Volumen máximo de la vela de entrada (× media 
 rgo_vf_n   = input.int(6, "Tras un toque con volumen alto, no operar rango durante … velas (0 = no)", minval=0, group=g_rgo, tooltip="Si el borde se toca con más volumen que el máximo de arriba, el rango suele estar a punto de romperse: no se toman entradas de rango (en ninguno de los dos bordes) durante estas velas. 6 velas = 30 minutos. En el backtest 02/11-24/12, el 16/11 y el 23/11 el rango volvió a entrar 5-15 minutos después del toque fuerte y dio SL las dos veces.")
 rgo_conf   = input.bool(false, "Esperar una vela de confirmación", group=g_rgo, tooltip="No se entra en la vela de la barrida sino en la siguiente, y solo si cierra a favor (por encima del cierre de la barrida en compras, por debajo en ventas) sin hacer un nuevo extremo. Los SL de rango saltaban casi todos en la misma vela o en la siguiente.")
 rgo_max    = input.int(1, "Entradas de rango por día (máximo)", minval=1, maxval=10, group=g_rgo)
-rgo_bias   = input.bool(false, "Solo a favor del bias de H1 (y que H4 no vaya en contra)", group=g_rgo)
+rgo_bias   = input.bool(true, "Solo a favor del bias de H1", group=g_rgo, tooltip="Compras solo con el bias de H1 alcista y ventas solo con el bajista. Aquí no se mira H4.")
 rgo_h_on   = input.bool(true, "Solo en estos horarios (hora de Madrid)", group=g_rgo, tooltip="Por defecto la sesión europea antes de NY (09:00-14:00) y el mediodía de NY (18:00-20:30), cuando el Nasdaq suele respetar los bordes. Nunca en la apertura de NY (15:30-17:00) ni al cierre: ahí los rangos se rompen con fuerza.")
 rgo_h1     = input.session("0900-1400", "Horario 1", group=g_rgo, inline="rgoh")
 rgo_h2     = input.session("1800-2030", "Horario 2", group=g_rgo, inline="rgoh")
@@ -1655,8 +1655,8 @@ rgo_vf_blq = rgo_vf_n > 0 and not na(rgo_vf_bar) and bar_index - rgo_vf_bar <= r
 rgo_fuerte = rgo_vmax > 0 and vol_rel > rgo_vmax and ((rgo_gat_c and close > rgo_b and close < rgo_mid and rgo_rech_c) or (rgo_gat_v and close < rgo_t and close > rgo_mid and rgo_rech_v))
 if cerrada and rgo_ok and rgo_fuerte
     rgo_vf_bar := bar_index
-rgo_sc0 = rgo_ok and dir_op != "Solo ventas" and (not rgo_bias or bias_c) and rgo_gat_c and close > rgo_b and close < rgo_mid and rgo_rech_c and rgo_vol_ok and not rgo_vf_blq
-rgo_sv0 = rgo_ok and dir_op != "Solo compras" and (not rgo_bias or bias_v) and rgo_gat_v and close < rgo_t and close > rgo_mid and rgo_rech_v and rgo_vol_ok and not rgo_vf_blq and not rgo_sc0
+rgo_sc0 = rgo_ok and dir_op != "Solo ventas" and (not rgo_bias or b1 == 1) and rgo_gat_c and close > rgo_b and close < rgo_mid and rgo_rech_c and rgo_vol_ok and not rgo_vf_blq
+rgo_sv0 = rgo_ok and dir_op != "Solo compras" and (not rgo_bias or b1 == -1) and rgo_gat_v and close < rgo_t and close > rgo_mid and rgo_rech_v and rgo_vol_ok and not rgo_vf_blq and not rgo_sc0
 // Vela de confirmación (opcional): la siguiente a la barrida cierra a favor sin nuevo extremo
 var int   rgo_p_dir = 0
 var int   rgo_p_bar = na
