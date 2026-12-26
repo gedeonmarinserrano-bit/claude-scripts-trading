@@ -122,6 +122,7 @@ usar_rgo   = input.bool(true, "Operar dentro del rango del indicador (scalping e
 rq_base     = input.int(20, "Velas mínimas para buscar un rango (igual que en el indicador)", minval=8, maxval=100, group=g_rgo)
 rq_toques   = input.int(2, "Toques mínimos en cada borde del rango (igual que en el indicador)", minval=1, maxval=10, group=g_rgo)
 rq_min      = input.int(10, "Duración mínima del rango en velas (igual que en el indicador)", minval=2, maxval=200, group=g_rgo)
+rq_estable  = input.bool(true, "Detector de rangos estable (empieza de cero cada día)", group=g_rgo, tooltip="Marcado: el detector olvida al empezar cada día (00:00 Madrid) los rangos que tuviera activos y los vuelve a buscar en ese momento, y usa un ATR de 200 velas con media simple. Así las cajas y las entradas de rango salen igual cargues el gráfico cuando lo cargues (con el ATR suavizado y la memoria de rangos de días atrás dependían de dónde empezaba el historial). Desmarcado: como antes, igual que el indicador.")
 rgo_modo   = input.string("Toque del borde", "Entrada", options=["Barrida (falso rompimiento)", "Toque del borde"], group=g_rgo, tooltip="Toque del borde: entra al tocar la zona del borde (el 20 % de la caja más cercano) y cerrar a favor, sin esperar a que se perfore el borde.")
 rgo_bmin   = input.float(3, "Barrida: perfora el borde al menos … puntos", minval=0, step=1, group=g_rgo, inline="rgob")
 rgo_bmax   = input.float(15, "y como mucho …", minval=1, step=1, group=g_rgo, inline="rgob", tooltip="Si el precio sale de la caja más de estos puntos no es una barrida sino una posible ruptura: no se entra. En el MNQ 1 punto = 2 $.")
@@ -191,7 +192,10 @@ min_ny    = hour(time, tz) * 60 + minute(time, tz)
 en_asia   = not na(time(timeframe.period, ses_asia_h, tz))
 en_lon    = not na(time(timeframe.period, ses_lon_h, tz))
 en_nys    = not na(time(timeframe.period, ses_ny_h, tz))
-nuevo_dia = timeframe.change("D")
+// Día de mercado: empieza a las 18:00 de Nueva York (la sesión de las 18:00 es del día siguiente). No se usa
+// la vela diaria de TradingView porque en festivos (p. ej. Acción de Gracias) junta dos sesiones en una
+dia_mkt   = dayofmonth(time + 6 * 3600000, tz)
+nuevo_dia = dia_mkt != dia_mkt[1]
 en_bloq   = (bloq_on and not na(time(timeframe.period, bloq_h, tz))) or (bloq2_on and not na(time(timeframe.period, bloq2_h, tz))) or (bloq3_on and not na(time(timeframe.period, bloq3_h, tz))) or (bloq4_on and not na(time(timeframe.period, bloq4_h, tz)))
 // Última vela de la sesión de Nueva York: la que termina a las 16:00 NY o después
 min_ny_fin = hour(time_close, tz) * 60 + minute(time_close, tz)
@@ -507,7 +511,7 @@ dentro_rango = usar_rango and (not na(rg_alto) or (usar_chop and chop > chop_lim
 // volatilidad, que rotan alrededor de su mitad, tocan los dos bordes y apenas tienen pendiente. Mientras
 // el rango está activo no se opera; se sale con un cierre fuera de la caja (0,15 ATR de 200); si el
 // precio vuelve a entrar en las 10 velas siguientes (ruptura fallida) el rango sigue activo.
-atr_r  = ta.atr(200)
+atr_r  = rq_estable ? ta.sma(ta.tr(true), 200) : ta.atr(200)
 ctx_ok = not na(atr_r) and atr_r > 0
 scan_rng(simple int len) =>
     top    = ta.percentile_linear_interpolation(high, len, 90.0)
@@ -569,6 +573,18 @@ var int   rg_left   = na
 var int   rg_dsince = na
 var int   rg_ddir   = 0
 var int   rg_cool   = 0
+// Detector estable: al empezar el día se olvida el rango anterior (lo que pase hoy solo depende de las
+// velas de las ventanas fijas, no de dónde empieza el historial cargado)
+if rq_estable and nuevo_dia
+    rg_activo := false
+    rg_conf   := false
+    rg_dorm   := false
+    rg_top    := na
+    rg_bot    := na
+    rg_left   := na
+    rg_dsince := na
+    rg_ddir   := 0
+    rg_cool   := 0
 if cerrada and rg_cool > 0
     rg_cool -= 1
 if cerrada and not rg_activo and not rg_dorm and rg_cool <= 0 and rq_ok

@@ -265,7 +265,10 @@ en_horario = horario == "Todo el horario de mercado" ? true : en_ny
 en_asia   = not na(time(timeframe.period, ses_asia_h, tz))
 en_lon    = not na(time(timeframe.period, ses_lon_h, tz))
 en_nys    = not na(time(timeframe.period, ses_ny_h, tz))
-nuevo_dia = timeframe.change("D")
+// Día de mercado: empieza a las 18:00 de Nueva York (la sesión de las 18:00 es del día siguiente). No se usa
+// la vela diaria de TradingView porque en festivos (p. ej. Acción de Gracias) junta dos sesiones en una
+dia_mkt   = dayofmonth(time + 6 * 3600000, tz)
+nuevo_dia = dia_mkt != dia_mkt[1]
 en_bloq   = (bloq_on and not na(time(timeframe.period, bloq_h, tz))) or (bloq2_on and not na(time(timeframe.period, bloq2_h, tz))) or (bloq3_on and not na(time(timeframe.period, bloq3_h, tz))) or (bloq4_on and not na(time(timeframe.period, bloq4_h, tz)))
 // Última vela de la sesión de Nueva York: la que termina a las 16:00 NY o después
 min_ny_fin = hour(time_close, tz) * 60 + minute(time_close, tz)
