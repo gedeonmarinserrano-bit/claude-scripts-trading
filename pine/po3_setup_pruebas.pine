@@ -193,6 +193,8 @@ rgo_tp_mg  = input.float(4, "TP2: margen antes del borde contrario (puntos)", mi
 rgo_rr     = input.float(1.5, "Riesgo/beneficio mínimo hasta el TP2", minval=0.3, step=0.1, group=g_rgo)
 rgo_tr_dis = input.float(0.5, "Trailing desde el TP1: a … R del máximo", minval=0.1, step=0.1, group=g_rgo, tooltip="Al llegar a la mitad del rango (TP1) el SL pasa como mínimo a break even (con sus ticks de beneficio) y desde ahí sigue al máximo alcanzado (mínimo en ventas) a esta distancia en R. El TP2 se queda en el borde contrario. En real lo ejecuta TradingView con el cierre (flatten) de CrossTrade.")
 rgo_hmin   = input.float(30, "Altura mínima del rango (puntos)", minval=5, step=5, group=g_rgo, tooltip="Con rangos más estrechos la comisión se come el recorrido.")
+rgo_vol    = input.float(0.9, "Volumen mínimo de la vela de la barrida (× media de 20 velas, 0 = no mirar)", minval=0, step=0.05, group=g_rgo, tooltip="Una barrida con poco volumen suele ser el precio saliendo del rango sin fuerza que lo devuelva. En el primer backtest las barridas con V0.5-V0.8 dieron 3 de los 5 SL.")
+rgo_conf   = input.bool(false, "Esperar una vela de confirmación", group=g_rgo, tooltip="No se entra en la vela de la barrida sino en la siguiente, y solo si cierra a favor (por encima del cierre de la barrida en compras, por debajo en ventas) sin hacer un nuevo extremo. Los SL de rango saltaban casi todos en la misma vela o en la siguiente.")
 rgo_max    = input.int(2, "Entradas de rango por día (máximo)", minval=1, maxval=10, group=g_rgo)
 rgo_bias   = input.bool(false, "Solo a favor del bias de H1 (y que H4 no vaya en contra)", group=g_rgo)
 rgo_h_on   = input.bool(true, "Solo en estos horarios (hora de Madrid)", group=g_rgo, tooltip="Por defecto la sesión europea antes de NY (09:00-14:00) y el mediodía de NY (18:00-20:30), cuando el Nasdaq suele respetar los bordes. Nunca en la apertura de NY (15:30-17:00) ni al cierre: ahí los rangos se rompen con fuerza.")
@@ -1640,8 +1642,28 @@ rgo_rech_c = close > open or (high - low > 0 and close - low >= 0.6 * (high - lo
 rgo_rech_v = close < open or (high - low > 0 and high - close >= 0.6 * (high - low))
 rgo_gat_c = rgo_barr ? rgo_lo <= rgo_b - rgo_bmin and rgo_lo >= rgo_b - rgo_bmax : low <= rgo_b + rgo_zona * rgo_alt
 rgo_gat_v = rgo_barr ? rgo_hi >= rgo_t + rgo_bmin and rgo_hi <= rgo_t + rgo_bmax : high >= rgo_t - rgo_zona * rgo_alt
-senal_rc = rgo_ok and dir_op != "Solo ventas" and (not rgo_bias or bias_c) and rgo_gat_c and close > rgo_b and close < rgo_mid and rgo_rech_c
-senal_rv = rgo_ok and dir_op != "Solo compras" and (not rgo_bias or bias_v) and rgo_gat_v and close < rgo_t and close > rgo_mid and rgo_rech_v and not senal_rc
+rgo_vol_ok = rgo_vol == 0 or vol_rel >= rgo_vol
+rgo_sc0 = rgo_ok and dir_op != "Solo ventas" and (not rgo_bias or bias_c) and rgo_gat_c and close > rgo_b and close < rgo_mid and rgo_rech_c and rgo_vol_ok
+rgo_sv0 = rgo_ok and dir_op != "Solo compras" and (not rgo_bias or bias_v) and rgo_gat_v and close < rgo_t and close > rgo_mid and rgo_rech_v and rgo_vol_ok and not rgo_sc0
+// Vela de confirmación (opcional): la siguiente a la barrida cierra a favor sin nuevo extremo
+var int   rgo_p_dir = 0
+var int   rgo_p_bar = na
+var float rgo_p_cls = na
+var float rgo_p_ext = na
+bool rgo_cf_c = false
+bool rgo_cf_v = false
+if cerrada and rgo_p_dir != 0
+    if bar_index == rgo_p_bar + 1
+        rgo_cf_c := rgo_p_dir == 1 and close > rgo_p_cls and low > rgo_p_ext
+        rgo_cf_v := rgo_p_dir == -1 and close < rgo_p_cls and high < rgo_p_ext
+    rgo_p_dir := 0
+if cerrada and rgo_conf and (rgo_sc0 or rgo_sv0)
+    rgo_p_dir := rgo_sc0 ? 1 : -1
+    rgo_p_bar := bar_index
+    rgo_p_cls := close
+    rgo_p_ext := rgo_sc0 ? rgo_lo : rgo_hi
+senal_rc = rgo_conf ? rgo_ok and rgo_cf_c and close > rgo_b and close < rgo_t : rgo_sc0
+senal_rv = rgo_conf ? rgo_ok and rgo_cf_v and close < rgo_t and close > rgo_b and not senal_rc : rgo_sv0
 if senal_rc or senal_rv
     largo = senal_rc
     ent = close
