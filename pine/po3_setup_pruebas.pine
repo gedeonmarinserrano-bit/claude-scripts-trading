@@ -184,6 +184,7 @@ orb_vol    = input.float(0, "Volumen mínimo de la vela de ruptura (× media de 
 
 g_rgo      = "Entrada en rango (rebote en los bordes)"
 usar_rgo   = input.bool(true, "Operar dentro del rango del indicador: comprar abajo y vender arriba", group=g_rgo, tooltip="Usa la caja de rango del indicador (el mismo detector de QuantAlgo). Cuando el rango está confirmado, si una vela toca la zona del borde de abajo y cierra alcista dentro de la caja, compra; si toca la zona de arriba y cierra bajista dentro, vende. SL un poco más allá del borde. TP1 en la mitad del rango: al llegar ahí empieza un trailing (como mínimo en break even). TP2 en el borde contrario. En la lista de operaciones salen como «Rango».")
+rgo_bias   = input.bool(true, "Solo a favor del bias de H1 (y que H4 no vaya en contra)", group=g_rgo, tooltip="Compras en el borde de abajo solo con H1 alcista y H4 que no sea bajista; ventas en el borde de arriba al revés.")
 rgo_zona   = input.float(0.2, "Zona del borde (fracción de la altura del rango)", minval=0.05, maxval=0.45, step=0.05, group=g_rgo, tooltip="0,2 = el 20 % de la caja más cercano al borde.")
 rgo_sl     = input.float(0.3, "SL más allá del borde (× ATR)", minval=0, step=0.05, group=g_rgo)
 rgo_rr     = input.float(1.5, "Riesgo/beneficio mínimo hasta el TP2 (borde contrario)", minval=0.3, step=0.1, group=g_rgo)
@@ -1620,8 +1621,8 @@ if nuevo_dia
 rgo_alt = rg_top - rg_bot
 rgo_mid = (rg_top + rg_bot) / 2
 rgo_ok  = usar_rgo and rg_activo and rg_conf and not na(rg_top) and not na(rg_bot) and rgo_alt >= rgo_hmin * atr and rgo_n_hoy < rgo_max and not vol_bajo and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not tope_dia and not parado_sl and not (cerrar_ses and fin_ny) and not ult_ny and not (rgo_franjas and en_bloq) and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv and not senal_oc and not senal_ov and js_ent_bar != bar_index
-senal_rc = rgo_ok and dir_op != "Solo ventas" and low <= rg_bot + rgo_zona * rgo_alt and close > rg_bot and close > open and close < rgo_mid
-senal_rv = rgo_ok and dir_op != "Solo compras" and high >= rg_top - rgo_zona * rgo_alt and close < rg_top and close < open and close > rgo_mid and not senal_rc
+senal_rc = rgo_ok and dir_op != "Solo ventas" and (not rgo_bias or bias_c) and low <= rg_bot + rgo_zona * rgo_alt and close > rg_bot and close > open and close < rgo_mid
+senal_rv = rgo_ok and dir_op != "Solo compras" and (not rgo_bias or bias_v) and high >= rg_top - rgo_zona * rgo_alt and close < rg_top and close < open and close > rgo_mid and not senal_rc
 if senal_rc or senal_rv
     largo = senal_rc
     ent = close
