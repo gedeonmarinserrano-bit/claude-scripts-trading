@@ -200,6 +200,8 @@ rgo_bias   = input.bool(false, "Solo a favor del bias de H1 (y que H4 no vaya en
 rgo_h_on   = input.bool(true, "Solo en estos horarios (hora de Madrid)", group=g_rgo, tooltip="Por defecto la sesión europea antes de NY (09:00-14:00) y el mediodía de NY (18:00-20:30), cuando el Nasdaq suele respetar los bordes. Nunca en la apertura de NY (15:30-17:00) ni al cierre: ahí los rangos se rompen con fuerza.")
 rgo_h1     = input.session("0900-1400", "Horario 1", group=g_rgo, inline="rgoh")
 rgo_h2     = input.session("1800-2030", "Horario 2", group=g_rgo, inline="rgoh")
+rgo_ex_on  = input.bool(false, "No operar rangos de", group=g_rgo, inline="rgoex", tooltip="Hora de Madrid. Por defecto 12:00-13:00: la hora antes de los datos de las 14:30 y el comienzo de la franja que PO3 ya bloquea para las demás entradas. En el backtest de toque del borde (02/11-24/12) ahí cayeron 4 entradas de rango con 3 SL (−195 $).")
+rgo_ex_h   = input.session("1200-1300", "", group=g_rgo, inline="rgoex")
 rgo_franjas = input.bool(false, "Respetar las franjas 'No abrir operaciones de'", group=g_rgo, tooltip="Desmarcado: opera los rangos también en las horas bloqueadas para las demás entradas (dentro de sus horarios). Siempre respeta los días de poco volumen, el tope de fondeo, la pérdida máxima, los SL seguidos y el cierre de NY.")
 imp_rq     = input.bool(false, "Impulsos: no entrar si la vela del impulso cierra todavía dentro del rango del indicador", group=g_rgo, tooltip="Quita los impulsos que no llegan a romper la caja (en la lista salen con «· R»). Los que la rompen siguen entrando.")
 
@@ -1632,7 +1634,7 @@ rgo_t   = rg_top[1]
 rgo_b   = rg_bot[1]
 rgo_alt = rgo_t - rgo_b
 rgo_mid = (rgo_t + rgo_b) / 2
-rgo_hora_ok = not rgo_h_on or not na(time(timeframe.period, rgo_h1, "Europe/Madrid")) or not na(time(timeframe.period, rgo_h2, "Europe/Madrid"))
+rgo_hora_ok = (not rgo_h_on or not na(time(timeframe.period, rgo_h1, "Europe/Madrid")) or not na(time(timeframe.period, rgo_h2, "Europe/Madrid"))) and not (rgo_ex_on and not na(time(timeframe.period, rgo_ex_h, "Europe/Madrid")))
 rgo_ok  = usar_rgo and rg_activo and rg_activo[1] and rg_conf[1] and not na(rgo_t) and not na(rgo_b) and rgo_alt >= rgo_hmin and rgo_hora_ok and rgo_n_hoy < rgo_max and not vol_bajo and operable and cerrada and strategy.position_size == 0 and ops_hoy < max_dia and not setup_pend and not tope_dia and not parado_sl and not (cerrar_ses and fin_ny) and not ult_ny and not (rgo_franjas and en_bloq) and not senal_c and not senal_v and not senal_fc and not senal_fv and not senal_ic and not senal_iv and not senal_oc and not senal_ov and js_ent_bar != bar_index
 rgo_barr = rgo_modo == "Barrida (falso rompimiento)"
 rgo_lo  = math.min(low, low[1])
