@@ -195,6 +195,7 @@ rgo_tr_dis = input.float(0.3, "Trailing desde el TP1: a … R del máximo", minv
 rgo_hmin   = input.float(30, "Altura mínima del rango (puntos)", minval=5, step=5, group=g_rgo, tooltip="Con rangos más estrechos la comisión se come el recorrido.")
 rgo_vol    = input.float(0.9, "Volumen mínimo de la vela de la barrida (× media de 20 velas, 0 = no mirar)", minval=0, step=0.05, group=g_rgo, tooltip="Una barrida con poco volumen suele ser el precio saliendo del rango sin fuerza que lo devuelva. En el primer backtest las barridas con V0.5-V0.8 dieron 3 de los 5 SL.")
 rgo_vmax   = input.float(1.35, "Volumen máximo de la vela de entrada (× media de 20 velas, 0 = no mirar)", minval=0, step=0.05, group=g_rgo, tooltip="Mucho volumen tocando el borde suele ser el comienzo de una ruptura de verdad, no un rechazo. En el backtest 02/11-24/12 (toque del borde) los 4 SL de rango tenían V1.4-V1.6 y de las ganadoras solo una pasaba de V1.3.")
+rgo_vf_n   = input.int(6, "Tras un toque con volumen alto, no operar rango durante … velas (0 = no)", minval=0, group=g_rgo, tooltip="Si el borde se toca con más volumen que el máximo de arriba, el rango suele estar a punto de romperse: no se toman entradas de rango (en ninguno de los dos bordes) durante estas velas. 6 velas = 30 minutos. En el backtest 02/11-24/12, el 16/11 y el 23/11 el rango volvió a entrar 5-15 minutos después del toque fuerte y dio SL las dos veces.")
 rgo_conf   = input.bool(false, "Esperar una vela de confirmación", group=g_rgo, tooltip="No se entra en la vela de la barrida sino en la siguiente, y solo si cierra a favor (por encima del cierre de la barrida en compras, por debajo en ventas) sin hacer un nuevo extremo. Los SL de rango saltaban casi todos en la misma vela o en la siguiente.")
 rgo_max    = input.int(2, "Entradas de rango por día (máximo)", minval=1, maxval=10, group=g_rgo)
 rgo_bias   = input.bool(false, "Solo a favor del bias de H1 (y que H4 no vaya en contra)", group=g_rgo)
@@ -1646,8 +1647,14 @@ rgo_rech_v = close < open or (high - low > 0 and high - close >= 0.6 * (high - l
 rgo_gat_c = rgo_barr ? rgo_lo <= rgo_b - rgo_bmin and rgo_lo >= rgo_b - rgo_bmax : low <= rgo_b + rgo_zona * rgo_alt
 rgo_gat_v = rgo_barr ? rgo_hi >= rgo_t + rgo_bmin and rgo_hi <= rgo_t + rgo_bmax : high >= rgo_t - rgo_zona * rgo_alt
 rgo_vol_ok = (rgo_vol == 0 or vol_rel >= rgo_vol) and (rgo_vmax == 0 or vol_rel <= rgo_vmax)
-rgo_sc0 = rgo_ok and dir_op != "Solo ventas" and (not rgo_bias or bias_c) and rgo_gat_c and close > rgo_b and close < rgo_mid and rgo_rech_c and rgo_vol_ok
-rgo_sv0 = rgo_ok and dir_op != "Solo compras" and (not rgo_bias or bias_v) and rgo_gat_v and close < rgo_t and close > rgo_mid and rgo_rech_v and rgo_vol_ok and not rgo_sc0
+// Toque del borde que sería entrada pero con volumen por encima del máximo: bloquea el rango unas velas
+var int rgo_vf_bar = na
+rgo_vf_blq = rgo_vf_n > 0 and not na(rgo_vf_bar) and bar_index - rgo_vf_bar <= rgo_vf_n
+rgo_fuerte = rgo_vmax > 0 and vol_rel > rgo_vmax and ((rgo_gat_c and close > rgo_b and close < rgo_mid and rgo_rech_c) or (rgo_gat_v and close < rgo_t and close > rgo_mid and rgo_rech_v))
+if cerrada and rgo_ok and rgo_fuerte
+    rgo_vf_bar := bar_index
+rgo_sc0 = rgo_ok and dir_op != "Solo ventas" and (not rgo_bias or bias_c) and rgo_gat_c and close > rgo_b and close < rgo_mid and rgo_rech_c and rgo_vol_ok and not rgo_vf_blq
+rgo_sv0 = rgo_ok and dir_op != "Solo compras" and (not rgo_bias or bias_v) and rgo_gat_v and close < rgo_t and close > rgo_mid and rgo_rech_v and rgo_vol_ok and not rgo_vf_blq and not rgo_sc0
 // Vela de confirmación (opcional): la siguiente a la barrida cierra a favor sin nuevo extremo
 var int   rgo_p_dir = 0
 var int   rgo_p_bar = na
