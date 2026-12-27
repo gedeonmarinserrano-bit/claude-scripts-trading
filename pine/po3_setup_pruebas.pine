@@ -60,6 +60,7 @@ max_dia_setup = input.int(4, "Setups por día", minval=1, maxval=30, group=g_s, 
 
 // Gestión del riesgo: limitar las pérdidas grandes
 g_rg       = "Gestión del riesgo"
+ct_qty     = input.int(1, "Contratos por operación", minval=1, maxval=50, group=g_rg, tooltip="Los contratos de cada operación, en el backtest y en las órdenes que manda CrossTrade (ya no se usan los de Propiedades). Los límites en $ (pérdida máxima del día, tope de fondeo, contador de la evaluación) se calculan con estos contratos. Al cambiarlo hay que volver a crear las alertas: una alerta guarda los ajustes que había al crearla.")
 max_sl_atr = input.float(0, "SL máximo (× ATR): si el SL queda más lejos no se opera (0 = sin límite)", minval=0, step=0.25, group=g_rg)
 max_sl_pts = input.float(0, "SL máximo en puntos (0 = sin límite)", minval=0, step=1, group=g_rg)
 tp_max_r   = input.float(3, "TP máximo (R): si la liquidez está más lejos, el TP se pone aquí (0 = sin límite)", minval=0, step=0.5, group=g_rg)
@@ -237,7 +238,6 @@ poc_tk     = input.int(10, "tramo (ticks)", minval=1, maxval=200, group=g_v, inl
 
 g_ct       = "Automatización CrossTrade (Tradovate)"
 ct_instr   = input.string("MNQ1!", "Instrumento", group=g_ct, tooltip="Cada orden que ejecuta la estrategia lleva un mensaje para CrossTrade. En la alerta: condición 'Solo ejecuciones de órdenes', webhook de CrossTrade y en el mensaje tres líneas: key=TU_CLAVE; account=TU_CUENTA; {{strategy.order.alert_message}}. La clave y la cuenta van solo en la alerta, no aquí.")
-ct_qty     = input.int(1, "Contratos", minval=1, maxval=50, group=g_ct)
 ct_cierre  = input.string("flatten", "Comando para cerrar la posición", group=g_ct)
 ct_sync    = input.int(2, "Margen de sincronización con Tradovate (ticks)", minval=0, maxval=20, group=g_ct, tooltip="TradingView y Tradovate tienen datos distintos y a veces el precio toca el SL o el TP en uno y en el otro se queda a uno o dos ticks. Con este margen, la estrategia sale en TradingView unos ticks antes que las órdenes de Tradovate (SL y TP algo más cerca), así que es TradingView quien cierra primero y manda el cierre a Tradovate; las órdenes de SL y TP de Tradovate siguen puestas en su sitio como seguridad. Evita que TradingView se quede con una operación abierta que en Tradovate ya está cerrada y bloquee otras entradas.")
 ct_reset   = input.bool(false, "Cerrar ya en TradingView la operación que siga abierta", group=g_ct, tooltip="Para cuando TradingView se queda con una operación abierta que en Tradovate ya está cerrada. Marca la casilla y vuelve a crear la alerta: la operación que estaba abierta al cargar la estrategia se cierra en TradingView en la última vela (y manda el cierre a Tradovate, que no hace nada si ya está cerrada). Las operaciones que se abran después no se tocan. Desmárcala cuando se haya cerrado.")
@@ -313,7 +313,7 @@ strategy.risk.max_intraday_loss(max_perd_dia > 0 ? max_perd_dia : 1e12, strategy
 var float neto_ini_dia = 0.0
 if nuevo_dia
     neto_ini_dia := strategy.netprofit
-cts = strategy.default_entry_qty(close)   // contratos por operación (los de Propiedades)
+cts = ct_qty   // contratos por operación (los del ajuste «Contratos por operación»)
 res_hoy = strategy.netprofit - neto_ini_dia + strategy.openprofit
 // Lo que costaría en $ que saltara el SL: puntos × valor del punto × contratos, más comisión y
 // deslizamiento de entrada y salida
@@ -1286,7 +1286,7 @@ if senal_c
         if prio_setup and strategy.position_size != 0
             strategy.close_all(comment="Cede al setup", immediately=true, alert_message=ct_cerrar)
         strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
-        strategy.entry("Compra", strategy.long, limit=na(mc_fvg) ? na : ent, comment="Setup " + str.tostring(punt_c) + "/6" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+        strategy.entry("Compra", strategy.long, qty=ct_qty, limit=na(mc_fvg) ? na : ent, comment="Setup " + str.tostring(punt_c) + "/6" + vol_txt, alert_message=ct_entrada(true, sl, tp))
         strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1325,7 +1325,7 @@ if senal_v
         if prio_setup and strategy.position_size != 0
             strategy.close_all(comment="Cede al setup", immediately=true, alert_message=ct_cerrar)
         strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
-        strategy.entry("Venta", strategy.short, limit=na(mv_fvg) ? na : ent, comment="Setup " + str.tostring(punt_v) + "/6" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+        strategy.entry("Venta", strategy.short, qty=ct_qty, limit=na(mv_fvg) ? na : ent, comment="Setup " + str.tostring(punt_v) + "/6" + vol_txt, alert_message=ct_entrada(false, sl, tp))
         strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1362,7 +1362,7 @@ if senal_fc
         tp := tp_f
         rr = (tp - ent) / riesgo
         strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
-        strategy.entry("Compra", strategy.long, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+        strategy.entry("Compra", strategy.long, qty=ct_qty, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(true, sl, tp))
         strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1394,7 +1394,7 @@ if senal_fv
         tp := tp_f
         rr = (ent - tp) / riesgo
         strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
-        strategy.entry("Venta", strategy.short, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+        strategy.entry("Venta", strategy.short, qty=ct_qty, comment="FVG respetado" + vol_txt, alert_message=ct_entrada(false, sl, tp))
         strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1424,7 +1424,7 @@ if senal_ic
         tp = tope_tp(true, ent, ent + imp_tp * riesgo)
         rr = (tp - ent) / riesgo
         strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
-        strategy.entry("Compra", strategy.long, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(true, sl, tp))
+        strategy.entry("Compra", strategy.long, qty=ct_qty, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(true, sl, tp))
         strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1452,7 +1452,7 @@ if senal_iv
         tp = tope_tp(false, ent, ent - imp_tp * riesgo)
         rr = (ent - tp) / riesgo
         strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
-        strategy.entry("Venta", strategy.short, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(false, sl, tp))
+        strategy.entry("Venta", strategy.short, qty=ct_qty, limit=a_merc ? na : ent, comment="Impulso" + vol_txt + (rg_activo ? " · R" : ""), alert_message=ct_entrada(false, sl, tp))
         strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1522,7 +1522,7 @@ if senal_jc
         tp = tope_tp(true, ent, js_tp_c)
         rr = (tp - ent) / riesgo
         strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
-        strategy.entry("Compra", strategy.long, comment="Judas" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+        strategy.entry("Compra", strategy.long, qty=ct_qty, comment="Judas" + vol_txt, alert_message=ct_entrada(true, sl, tp))
         strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1553,7 +1553,7 @@ if senal_jv
         tp = tope_tp(false, ent, js_tp_v)
         rr = (ent - tp) / riesgo
         strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
-        strategy.entry("Venta", strategy.short, comment="Judas" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+        strategy.entry("Venta", strategy.short, qty=ct_qty, comment="Judas" + vol_txt, alert_message=ct_entrada(false, sl, tp))
         strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1619,11 +1619,11 @@ if senal_oc or senal_ov
         rr = math.abs(tp - ent) / riesgo
         if largo
             strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
-            strategy.entry("Compra", strategy.long, comment="ORB" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+            strategy.entry("Compra", strategy.long, qty=ct_qty, comment="ORB" + vol_txt, alert_message=ct_entrada(true, sl, tp))
             strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         else
             strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
-            strategy.entry("Venta", strategy.short, comment="ORB" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+            strategy.entry("Venta", strategy.short, qty=ct_qty, comment="ORB" + vol_txt, alert_message=ct_entrada(false, sl, tp))
             strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1703,11 +1703,11 @@ if senal_rc or senal_rv
         rr = math.abs(tp - ent) / riesgo
         if largo
             strategy.cancel("Venta")   // que no quede pendiente una orden límite en sentido contrario
-            strategy.entry("Compra", strategy.long, comment="Rango" + vol_txt, alert_message=ct_entrada(true, sl, tp))
+            strategy.entry("Compra", strategy.long, qty=ct_qty, comment="Rango" + vol_txt, alert_message=ct_entrada(true, sl, tp))
             strategy.exit("Salida compra", "Compra", stop=sl + ct_sync * syminfo.mintick, limit=tp - ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         else
             strategy.cancel("Compra")   // que no quede pendiente una orden límite en sentido contrario
-            strategy.entry("Venta", strategy.short, comment="Rango" + vol_txt, alert_message=ct_entrada(false, sl, tp))
+            strategy.entry("Venta", strategy.short, qty=ct_qty, comment="Rango" + vol_txt, alert_message=ct_entrada(false, sl, tp))
             strategy.exit("Salida venta", "Venta", stop=sl - ct_sync * syminfo.mintick, limit=tp + ct_sync * syminfo.mintick, comment_loss="SL", comment_profit="TP", alert_message=ct_cerrar)
         op_tp := tp
         op_r  := riesgo
@@ -1916,7 +1916,7 @@ if ver_marcas and strategy.closedtrades > mk_n
 // Cuadro resumen abajo a la derecha: resultado de hoy y contador de la evaluación
 var table ev_tab = table.new(position.bottom_right, 1, 1)
 if ver_resumen and barstate.islast
-    hoy_txt = "Hoy: " + (res_hoy >= 0 ? "+" : "") + str.tostring(res_hoy, "#,##0.0") + " $"
+    hoy_txt = "Contratos: " + str.tostring(ct_qty) + " · Hoy: " + (res_hoy >= 0 ? "+" : "") + str.tostring(res_hoy, "#,##0.0") + " $"
     ev_falta = na(ev_cuenta) ? na : ev_obj - ev_cuenta
     ev_txt = not ev_on ? "Contador de la evaluación: desactivado" : na(ev_cuenta) ? "Evaluación: esperando a la fecha del saldo" : "Evaluación: " + str.tostring(ev_cuenta, "#,##0") + " / " + str.tostring(ev_obj, "#,##0") + (ev_falta <= 25 ? "\nOBJETIVO CUMPLIDO: no abre más operaciones" : "\nFaltan " + str.tostring(ev_falta, "#,##0") + " $")
     table.cell(ev_tab, 0, 0, hoy_txt + "\n" + ev_txt, bgcolor=color.new(#0D47A1, 10), text_color=color.white, text_size=size.small, text_halign=text.align_left)
