@@ -70,6 +70,9 @@ fr_h_on    = input.bool(true, "Solo en este horario (hora de Madrid)", group=g_f
 fr_h       = input.session("0600-2200", "", group=g_fr, inline="frh")
 fr_vida    = input.int(18, "El FVG deja de valer tras … velas", minval=5, maxval=500, group=g_fr)
 fr_vol_min = input.float(0.65, "Volumen mínimo de la vela de entrada (× media de 20 velas, 0 = no mirar)", minval=0, step=0.05, group=g_fr, tooltip="En la prueba de M5 (5 oct-27 nov) los FVG respetados con la vela de entrada por debajo de 0,65 veces el volumen medio (V0.5-V0.6 en la lista de operaciones) dieron 11 operaciones, 7 SL y -472 $. Con volumen bajo el rechazo del FVG no tiene fuerza. El número V de cada entrada en la lista de operaciones es este mismo volumen relativo.")
+fr_sl_sw   = input.bool(true, "SL detrás del último máximo/mínimo, no solo del FVG: de las últimas", group=g_fr, inline="frsl", tooltip="Desmarcado: el SL va justo detrás del FVG (+ el margen del SL). Marcado: va detrás del máximo (en ventas) o mínimo (en compras) de las últimas velas que pongas, si está más lejos que el FVG. Así el SL queda por encima de los máximos iguales (EQH) o por debajo de los mínimos iguales (EQL) que suele barrer el precio antes de girar. El TP en R y el riesgo/beneficio mínimo se calculan con este SL.")
+fr_sl_n    = input.int(10, "velas", minval=2, maxval=50, group=g_fr, inline="frsl")
+fr_sl_max  = input.float(3.5, "SL máximo con esa opción (× ATR, 0 = sin límite)", minval=0, step=0.25, group=g_fr, tooltip="Si el SL detrás del máximo/mínimo queda a más de esta distancia de la entrada, se usa el SL de siempre (detrás del FVG).")
 
 g_imp      = "Entrada por impulso (subidas y bajadas bruscas)"
 usar_imp   = input.bool(true, "Entrar en los impulsos", group=g_imp, tooltip="Movimientos bruscos que no son tendencia: una o pocas velas grandes, todas del mismo color, que recorren mucho más que el ATR, cierran cerca de su extremo, con volumen alto y rompiendo el alto o bajo de las últimas velas. Se entra a favor del impulso (por defecto en el retroceso al 50 %), con el SL al otro lado del impulso y el TP a un número fijo de R. No hace falta estructura; sí se respetan las franjas sin operar, los rangos, la pérdida máxima, los SL seguidos y el cupo diario (el mismo que las entradas por FVG).")
@@ -793,9 +796,15 @@ no_entro(label l) =>
         label.set_color(l, color.gray)
 
 // Entrada por FVG respetado: a mercado, SL al otro lado del FVG
+// SL del FVG: detrás del máximo/mínimo de las últimas fr_sl_n velas si se elige (y si no queda demasiado lejos)
+fr_sw_lo = ta.lowest(low, fr_sl_n)
+fr_sw_hi = ta.highest(high, fr_sl_n)
 if senal_fc
     ent = close
     sl = fr_c_bot - sl_buf * atr
+    sl_sw = math.min(fr_c_bot, fr_sw_lo) - sl_buf * atr
+    if fr_sl_sw and (fr_sl_max == 0 or ent - sl_sw <= fr_sl_max * atr)
+        sl := sl_sw
     riesgo = ent - sl
     if riesgo > 0 and cabe_riesgo(riesgo)
         [tp0, tp_nom0] = objetivo(ent, riesgo, true)
@@ -825,6 +834,9 @@ if senal_fc
 if senal_fv
     ent = close
     sl = fr_v_top + sl_buf * atr
+    sl_sw = math.max(fr_v_top, fr_sw_hi) + sl_buf * atr
+    if fr_sl_sw and (fr_sl_max == 0 or sl_sw - ent <= fr_sl_max * atr)
+        sl := sl_sw
     riesgo = sl - ent
     if riesgo > 0 and cabe_riesgo(riesgo)
         [tp0, tp_nom0] = objetivo(ent, riesgo, false)
